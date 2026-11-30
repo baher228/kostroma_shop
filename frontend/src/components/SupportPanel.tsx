@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useBlockAutoAppUpdate } from "../hooks/useAutoAppUpdate";
 import {
   ActivityIndicator,
   Dimensions,
@@ -58,6 +59,7 @@ export const SupportPanel = ({ session }: { session: Session }) => {
   const [replyBody, setReplyBody] = useState("");
   const [replyPhotoUrl, setReplyPhotoUrl] = useState("");
   const [sending, setSending] = useState(false);
+  useBlockAutoAppUpdate(sending || Boolean(subject || body || photoUrl || replyBody || replyPhotoUrl));
   const [activeThreadId, setActiveThreadId] = useState("");
   const [chatMode, setChatMode] = useState(false);
   const [keyboardInset, setKeyboardInset] = useState(0);
@@ -706,4 +708,3 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
 });
-

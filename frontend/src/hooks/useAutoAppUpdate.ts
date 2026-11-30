@@ -1,58 +1,82 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef } from 'react';
 import { AppState, Keyboard, Platform } from 'react-native';
 import * as Updates from 'expo-updates';
+import { createAutoAppUpdate } from './autoAppUpdate';
 
-const CHECK_INTERVAL_MS = 15 * 60_000;
-const IDLE_CHECK_INTERVAL_MS = 60_000;
-export const IDLE_BEFORE_RELOAD_MS = 5 * 60_000;
+const CHECK_INTERVAL_MS = 5 * 60_000;
+const IDLE_CHECK_INTERVAL_MS = 30_000;
 
-// Tablets stay open for weeks (kids mode, pinned app), so an OTA update downloaded at launch
-// would never be applied. Fetch updates periodically and restart once nobody is using the screen.
+export const AutoAppUpdateContext = createContext<(() => () => void) | null>(null);
+
+// Native dialogs and drafts can remain open even with the keyboard hidden.
+export const useBlockAutoAppUpdate = (blocked: boolean) => {
+  const block = useContext(AutoAppUpdateContext);
+  useLayoutEffect(() => {
+    if (blocked) return block?.();
+  }, [blocked, block]);
+};
+
 export const useAutoAppUpdate = () => {
-  const lastActivityAt = useRef(Date.now());
+  const { isUpdatePending, isStartupProcedureRunning, isChecking, isDownloading, isRestarting } = Updates.useUpdates();
+  const busy = isStartupProcedureRunning || isChecking || isDownloading || isRestarting;
+  const status = useRef({ pending: isUpdatePending, busy });
+  const updater = useRef<ReturnType<typeof createAutoAppUpdate> | null>(null);
+  const blockers = useRef(0);
+
+  useLayoutEffect(() => {
+    status.current = { pending: isUpdatePending, busy };
+    if (isUpdatePending && !busy) void updater.current?.applyIfIdle();
+  }, [isUpdatePending, busy]);
 
   useEffect(() => {
     if (Platform.OS === 'web' || !Updates.isEnabled || __DEV__) return;
-    let active = true;
-    let checking = false;
-    let updateReady = false;
-
-    const reloadIfIdle = () => {
-      if (!active || !updateReady) return;
-      if (AppState.currentState !== 'active' || Keyboard.isVisible()) return;
-      if (Date.now() - lastActivityAt.current < IDLE_BEFORE_RELOAD_MS) return;
-      void Updates.reloadAsync().catch((error) => console.warn('Failed to apply app update', error));
+    let obscured = false;
+    const controller = createAutoAppUpdate({
+      now: Date.now,
+      isForeground: () => AppState.currentState === 'active',
+      canReload: () => !obscured && blockers.current === 0 && !Keyboard.isVisible(),
+      getStatus: () => status.current,
+      check: Updates.checkForUpdateAsync,
+      download: Updates.fetchUpdateAsync,
+      reload: Updates.reloadAsync,
+      onError: (step, error) => console.warn(
+        step === 'check' ? 'Failed to check for app update' : 'Failed to apply app update', error,
+      ),
+    });
+    updater.current = controller;
+    const onForeground = () => {
+      controller.markActivity();
+      void controller.check();
     };
-
-    const checkForUpdate = async () => {
-      if (checking || updateReady) return;
-      checking = true;
-      try {
-        const update = await Updates.checkForUpdateAsync();
-        if (update.isAvailable) updateReady = (await Updates.fetchUpdateAsync()).isNew;
-      } catch (error) {
-        console.warn('Failed to check for app update', error);
-      } finally {
-        checking = false;
-      }
-      reloadIfIdle();
-    };
-
-    void checkForUpdate();
-    const checkTimer = setInterval(() => void checkForUpdate(), CHECK_INTERVAL_MS);
-    const idleTimer = setInterval(reloadIfIdle, IDLE_CHECK_INTERVAL_MS);
-    const appStateSubscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void checkForUpdate();
+    void controller.check();
+    const checkTimer = setInterval(() => void controller.check(), CHECK_INTERVAL_MS);
+    const idleTimer = setInterval(() => void controller.applyIfIdle(), IDLE_CHECK_INTERVAL_MS);
+    const stateSubscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') onForeground();
+    });
+    const blurSubscription = AppState.addEventListener('blur', () => { obscured = true; });
+    const focusSubscription = AppState.addEventListener('focus', () => {
+      if (obscured) controller.markActivity();
+      obscured = false;
     });
     return () => {
-      active = false;
+      controller.dispose();
+      updater.current = null;
       clearInterval(checkTimer);
       clearInterval(idleTimer);
-      appStateSubscription.remove();
+      stateSubscription.remove();
+      blurSubscription.remove();
+      focusSubscription.remove();
     };
   }, []);
 
-  return useCallback(() => {
-    lastActivityAt.current = Date.now();
+  const markActivity = useCallback(() => updater.current?.markActivity(), []);
+  const blockReload = useCallback(() => {
+    blockers.current += 1;
+    return () => {
+      blockers.current -= 1;
+      updater.current?.markActivity();
+    };
   }, []);
+  return { markActivity, blockReload };
 };

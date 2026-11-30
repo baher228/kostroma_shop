@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useBlockAutoAppUpdate } from '../../hooks/useAutoAppUpdate';
 import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { createDefaultAudioQcPolicy, audioQcModeLabels, audioQcModes } from './audioQcPolicy';
 import { AudioQcAdminPanelProps, AudioQcPolicy } from './audioQcTypes';
@@ -66,6 +67,15 @@ export const AudioQcAdminPanel = ({ shops, selectedShopId }: AudioQcAdminPanelPr
       heartbeat: null,
     };
   }, [activeShopId, policies]);
+
+  const hasDraft = draft !== null && activePolicy !== null && (
+    draft.enabled !== activePolicy.enabled ||
+    draft.maxSegmentDurationSec !== activePolicy.maxSegmentDurationSec ||
+    draft.silenceToStopSec !== activePolicy.silenceToStopSec ||
+    draft.preRollSec !== activePolicy.preRollSec ||
+    draft.uploadImmediately !== activePolicy.uploadImmediately
+  );
+  useBlockAutoAppUpdate(shopPickerOpen || hasDraft);
 
   useEffect(() => {
     if (!activePolicy) {

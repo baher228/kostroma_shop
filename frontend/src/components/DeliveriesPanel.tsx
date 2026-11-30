@@ -72,7 +72,7 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
-  const [cameraTarget, setCameraTarget] = useState<DeliverySupplier | null>(null);
+  const [cameraTarget, setCameraTarget] = useState<{ supplier: DeliverySupplier; date: string } | null>(null);
   const [sending, setSending] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
   const cameraRef = useRef<CameraView | null>(null);
@@ -130,10 +130,11 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
   const hasSuppliers = suppliers.some((supplier) => supplier.shopId === shopId);
 
   const openCamera = async (supplier: DeliverySupplier) => {
+    const target = { supplier, date: today };
     setError('');
     setCameraReady(false);
     if (cameraPermission?.granted) {
-      setCameraTarget(supplier);
+      setCameraTarget(target);
       return;
     }
     if (cameraPermission && !cameraPermission.canAskAgain) {
@@ -144,12 +145,16 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
       return;
     }
     const permission = await requestCameraPermission();
-    if (permission.granted) setCameraTarget(supplier);
+    if (permission.granted) setCameraTarget(target);
     else setError('Камера нужна, чтобы сфотографировать накладную.');
   };
 
-  const send = async (supplier: DeliverySupplier, withPhoto: boolean) => {
+  const send = async (supplier: DeliverySupplier, withPhoto: boolean, date = today) => {
     if (sendingRef.current) return;
+    if (date !== moscowDateKey()) {
+      setError('День сменился. Закройте камеру и выберите сегодняшнюю поставку.');
+      return;
+    }
     sendingRef.current = true;
     loadVersion.current += 1;
     setSending(true);
@@ -165,8 +170,8 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
       }
       const receipt = await deliveriesApi.markReceived(session.token, {
         supplierId: supplier.id,
-        date: today,
-        receivedAt: receipts.find((item) => item.supplierId === supplier.id && item.date === today)?.receivedAt ?? new Date().toISOString(),
+        date,
+        receivedAt: receipts.find((item) => item.supplierId === supplier.id && item.date === date)?.receivedAt ?? new Date().toISOString(),
         photoUri,
       });
       setReceipts((current) => [...current.filter((item) => !(item.supplierId === receipt.supplierId && item.date === receipt.date)), receipt]);
@@ -295,7 +300,7 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
       <Modal visible={!!cameraTarget} animationType="slide" onRequestClose={() => !sending && setCameraTarget(null)}>
         {cameraTarget && (
           <SafeAreaView style={styles.cameraScreen}>
-            <Text style={[styles.cameraTitle, { fontSize: fs(20) }]}>Накладная · {cameraTarget.name}</Text>
+            <Text style={[styles.cameraTitle, { fontSize: fs(20) }]}>Накладная · {cameraTarget.supplier.name}</Text>
             <CameraView
               ref={cameraRef}
               style={styles.camera}
@@ -305,11 +310,11 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
             />
             {!!error && <Text style={[styles.cameraError, { fontSize: fs(16) }]}>{error}</Text>}
             <View style={styles.cameraActions}>
-              <Pressable accessibilityRole="button" style={[styles.cameraButton, styles.cameraShoot]} disabled={sending || !cameraReady} onPress={() => void send(cameraTarget, true)}>
+              <Pressable accessibilityRole="button" style={[styles.cameraButton, styles.cameraShoot]} disabled={sending || !cameraReady} onPress={() => void send(cameraTarget.supplier, true, cameraTarget.date)}>
                 <Text style={[styles.cameraButtonText, { fontSize: fs(19) }]}>{sending ? 'Отправляем...' : 'Снять и отправить'}</Text>
               </Pressable>
-              {!receipts.some((item) => item.supplierId === cameraTarget.id && item.date === today) && (
-                <Pressable accessibilityRole="button" style={[styles.cameraButton, styles.cameraSecondary]} disabled={sending} onPress={() => void send(cameraTarget, false)}>
+              {!receipts.some((item) => item.supplierId === cameraTarget.supplier.id && item.date === cameraTarget.date) && (
+                <Pressable accessibilityRole="button" style={[styles.cameraButton, styles.cameraSecondary]} disabled={sending} onPress={() => void send(cameraTarget.supplier, false, cameraTarget.date)}>
                   <Text style={[styles.cameraSecondaryText, { fontSize: fs(17) }]}>Отметить без фото</Text>
                 </Pressable>
               )}

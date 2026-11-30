@@ -118,4 +118,8 @@ test('Android manager arrivals preserve saved receipts and discard only an unuse
   assert.equal((await response.json()).receipt.receivedAt, `${moscowTodayKey()}T04:12:00.000Z`);
   assert.equal(write.mock.calls[0].arguments[0].preserveExisting, true);
   assert.deepEqual(remove.mock.calls.map((call) => call.arguments[0]), [upload.mock.calls[0].arguments[0].key]);
+  const expired = receiptForm('2026-01-01');
+  expired.set('mode', 'arrival');
+  assert.equal((await fetch(`${manager}/api/deliveries/receipts`, { method: 'POST', body: expired })).status, 400);
+  assert.equal(write.mock.callCount(), 1);
 });

@@ -7,6 +7,7 @@ export type DeliverySupplier = {
   windowStartMinutes: number;
   windowEndMinutes: number;
   weekdays: number[];
+  scheduleStartsOn: string | null;
   createdAt: string;
 };
 
@@ -18,7 +19,7 @@ export type DeliveryReceipt = {
   hasInvoicePhoto: boolean;
 };
 
-export type DeliverySupplierInput = Omit<DeliverySupplier, 'id' | 'createdAt'>;
+export type DeliverySupplierInput = Omit<DeliverySupplier, 'id' | 'createdAt' | 'scheduleStartsOn'>;
 
 type SupplierDbRow = {
   id: string;
@@ -27,6 +28,7 @@ type SupplierDbRow = {
   window_start_minutes: number;
   window_end_minutes: number;
   weekdays: number[];
+  schedule_starts_on: string | null;
   created_at: Date | string;
 };
 
@@ -45,6 +47,7 @@ const toSupplier = (row: SupplierDbRow): DeliverySupplier => ({
   windowStartMinutes: Number(row.window_start_minutes),
   windowEndMinutes: Number(row.window_end_minutes),
   weekdays: (row.weekdays ?? []).map(Number).sort((a, b) => a - b),
+  scheduleStartsOn: row.schedule_starts_on,
   createdAt: new Date(row.created_at).toISOString(),
 });
 
@@ -56,7 +59,7 @@ const toReceipt = (row: ReceiptDbRow): DeliveryReceipt => ({
   hasInvoicePhoto: Boolean(row.has_invoice_photo),
 });
 
-const SUPPLIER_COLUMNS = 'id, shop_id, name, window_start_minutes, window_end_minutes, weekdays, created_at';
+const SUPPLIER_COLUMNS = 'id, shop_id, name, window_start_minutes, window_end_minutes, weekdays, schedule_starts_on::text, created_at';
 const RECEIPT_COLUMNS = 'supplier_id, day_date::text AS day_date, received_at, created_at, invoice_photo_key IS NOT NULL AS has_invoice_photo';
 
 export const listDeliverySuppliers = async (): Promise<DeliverySupplier[]> => {
@@ -91,7 +94,13 @@ export const updateDeliverySupplier = async (
   const result = await opsDb.query<SupplierDbRow>(
     `
       UPDATE delivery_suppliers
-      SET name = $2, window_start_minutes = $3, window_end_minutes = $4, weekdays = $5::smallint[], updated_at = NOW()
+      SET name = $2, window_start_minutes = $3, window_end_minutes = $4, weekdays = $5::smallint[],
+        schedule_starts_on = CASE
+          WHEN cardinality(weekdays) = 0 AND cardinality($5::smallint[]) > 0
+          THEN (NOW() AT TIME ZONE 'Europe/Moscow')::date
+          ELSE schedule_starts_on
+        END,
+        updated_at = NOW()
       WHERE id = $1
       RETURNING ${SUPPLIER_COLUMNS};
     `,

@@ -1,9 +1,10 @@
-export type DeliveryStatus = 'on_time' | 'late' | 'no_photo' | 'missed' | 'expected';
+export type DeliveryStatus = 'on_time' | 'late' | 'no_photo' | 'missed' | 'expected' | 'unscheduled' | 'received';
 
 export type DeliverySchedule = {
   windowStartMinutes: number;
   windowEndMinutes: number;
   weekdays: number[];
+  scheduleStartsOn?: string | null;
 };
 
 export type DeliveryReceiptMark = {
@@ -42,8 +43,11 @@ export const addDaysToDateKey = (dateKey: string, days: number): string => {
   return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
 };
 
+export const hasDeliverySchedule = (schedule: DeliverySchedule, dateKey: string): boolean =>
+  schedule.weekdays.length > 0 && (!schedule.scheduleStartsOn || dateKey >= schedule.scheduleStartsOn);
+
 export const isDeliveryDay = (schedule: DeliverySchedule, dateKey: string): boolean =>
-  schedule.weekdays.includes(weekdayOfDateKey(dateKey));
+  hasDeliverySchedule(schedule, dateKey) && schedule.weekdays.includes(weekdayOfDateKey(dateKey));
 
 /** 390 → "6:30" */
 export const formatClockMinutes = (minutes: number): string => `${Math.floor(minutes / 60)}:${pad(minutes % 60)}`;
@@ -64,6 +68,10 @@ export const deliveryStatus = (
   receipt: DeliveryReceiptMark | null | undefined,
   now: Date = new Date(),
 ): DeliveryStatus => {
+  if (!hasDeliverySchedule(schedule, dateKey)) {
+    if (!receipt) return 'unscheduled';
+    return receipt.hasInvoicePhoto ? 'received' : 'no_photo';
+  }
   if (receipt) {
     const receivedAt = new Date(receipt.receivedAt);
     const receivedDay = moscowDateKey(receivedAt);
@@ -76,7 +84,8 @@ export const deliveryStatus = (
   return 'expected';
 };
 
-export const emptyDeliveryCounts = (): DeliveryCounts => ({ on_time: 0, late: 0, no_photo: 0, missed: 0, expected: 0 });
+export const emptyDeliveryCounts = (): DeliveryCounts =>
+  ({ on_time: 0, late: 0, no_photo: 0, missed: 0, expected: 0, unscheduled: 0, received: 0 });
 
 export const countDeliveryStatuses = (statuses: DeliveryStatus[]): DeliveryCounts =>
   statuses.reduce((counts, status) => {
@@ -86,7 +95,8 @@ export const countDeliveryStatuses = (statuses: DeliveryStatus[]): DeliveryCount
 
 export const deliveryProblemCount = (counts: DeliveryCounts): number => counts.late + counts.no_photo + counts.missed;
 
-export const deliveryAcceptedCount = (counts: DeliveryCounts): number => counts.on_time + counts.late + counts.no_photo;
+export const deliveryAcceptedCount = (counts: DeliveryCounts): number =>
+  counts.on_time + counts.late + counts.no_photo + counts.received;
 
 export type MonthDay = { date: string; day: number; weekend: boolean };
 
@@ -158,7 +168,7 @@ export const buildDeliveryMonthReport = ({
   const days = monthDays(today);
   const receiptsByKey = new Map(receipts.map((receipt) => [`${receipt.supplierId}|${receipt.date}`, receipt]));
   const counts = emptyDeliveryCounts();
-  const supplierStats = new Map<string, { due: number; late: number; lateMinutes: number[] }>();
+  const supplierStats = new Map<string, { due: number; scheduled: number; late: number; lateMinutes: number[] }>();
 
   const shopRows = shops.map((shop): ShopMonthRow => {
     const shopSuppliers = suppliers.filter((supplier) => supplier.shopId === shop.id);
@@ -169,15 +179,19 @@ export const buildDeliveryMonthReport = ({
       const cell: MonthCell = { date, problems: null, details: [] };
       for (const supplier of shopSuppliers) {
         const firstDay = moscowDateKey(new Date(supplier.createdAt));
-        if (date > today || date < firstDay || !isDeliveryDay(supplier, date)) continue;
+        if (date > today || date < firstDay) continue;
+        const scheduled = hasDeliverySchedule(supplier, date);
+        if (scheduled && !isDeliveryDay(supplier, date)) continue;
         const receipt = receiptsByKey.get(`${supplier.id}|${date}`);
         const status = deliveryStatus(supplier, date, receipt, now);
+        if (status === 'unscheduled') continue;
         counts[status] += 1;
         if (status === 'expected') continue;
 
-        const stats = supplierStats.get(supplier.name) ?? { due: 0, late: 0, lateMinutes: [] };
+        const stats = supplierStats.get(supplier.name) ?? { due: 0, scheduled: 0, late: 0, lateMinutes: [] };
         supplierStats.set(supplier.name, stats);
         stats.due += 1;
+        if (scheduled) stats.scheduled += 1;
         row.due += 1;
         cell.problems ??= 0;
 
@@ -187,9 +201,9 @@ export const buildDeliveryMonthReport = ({
           cell.details.push(`${supplier.name} — не отмечено`);
           continue;
         }
-        const windowEnd = new Date(moscowDateTimeToIso(date, supplier.windowEndMinutes)).getTime();
         const receivedAt = new Date(receipt.receivedAt).getTime();
-        if (receivedAt > windowEnd) {
+        const windowEnd = scheduled ? new Date(moscowDateTimeToIso(date, supplier.windowEndMinutes)).getTime() : null;
+        if (windowEnd !== null && receivedAt > windowEnd) {
           stats.late += 1;
           const lateBy = Math.round((receivedAt - windowEnd) / MINUTE);
           stats.lateMinutes.push(lateBy);
@@ -214,7 +228,7 @@ export const buildDeliveryMonthReport = ({
     name,
     due: stats.due,
     late: stats.late,
-    onTimeShare: stats.due ? (stats.due - stats.late) / stats.due : null,
+    onTimeShare: stats.scheduled ? (stats.scheduled - stats.late) / stats.scheduled : null,
     avgLateMinutes: average(stats.lateMinutes),
   })).sort((a, b) => b.late - a.late || b.due - a.due || a.name.localeCompare(b.name, 'ru'));
 

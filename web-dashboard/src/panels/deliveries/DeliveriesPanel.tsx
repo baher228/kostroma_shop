@@ -12,6 +12,7 @@ import {
   deliveryProblemCount,
   deliveryStatus,
   formatClockMinutes,
+  hasDeliverySchedule,
   isDeliveryDay,
   moscowDateKey,
   moscowDateTimeToIso,
@@ -28,6 +29,8 @@ const STATUS_LABELS: Record<DeliveryStatus, string> = {
   no_photo: 'Нет фото накладной',
   missed: 'Не отмечено',
   expected: 'Ожидается',
+  unscheduled: 'Без расписания',
+  received: 'Принято',
 };
 
 const WEEKDAYS: Array<{ day: number; label: string }> = [
@@ -127,11 +130,12 @@ export const DeliveriesPanel = ({ session }: { session: Session }) => {
     return shops.map((shop) => {
       const shopSuppliers = suppliers
         .filter((supplier) => supplier.shopId === shop.id)
-        .sort((a, b) => a.windowStartMinutes - b.windowStartMinutes || a.name.localeCompare(b.name, 'ru'));
+        .sort((a, b) => Number(hasDeliverySchedule(b, today)) - Number(hasDeliverySchedule(a, today))
+          || a.windowStartMinutes - b.windowStartMinutes || a.name.localeCompare(b.name, 'ru'));
       const cards: CardModel[] = [];
       const idle: DeliverySupplier[] = [];
       for (const supplier of shopSuppliers) {
-        if (!isDeliveryDay(supplier, today)) {
+        if (hasDeliverySchedule(supplier, today) && !isDeliveryDay(supplier, today)) {
           idle.push(supplier);
           continue;
         }
@@ -184,6 +188,7 @@ export const DeliveriesPanel = ({ session }: { session: Session }) => {
         <SummaryCard tone="late" label="Опоздания поставщиков" value={total.late} />
         <SummaryCard tone="bad" label="Не отмечено / без фото" value={total.missed + total.no_photo} />
         <SummaryCard tone="wait" label="Ожидается" value={total.expected} />
+        {total.received > 0 && <SummaryCard tone="ok" label="Принято без расписания" value={total.received} />}
       </div>
       {loading && !loadedAt ? <p>Загружаем приёмку...</p> : period === 'month' ? <DeliveriesMonthReport report={monthReport} /> : (
         <div className="deliveries-shops">
@@ -192,7 +197,7 @@ export const DeliveriesPanel = ({ session }: { session: Session }) => {
               <header>
                 <h3>{shop.name}</h3>
                 <span className="deliveries-shop-stats">
-                  {deliveryAcceptedCount(counts)} из {cards.length} принято · проблем: {deliveryProblemCount(counts)}
+                  {deliveryAcceptedCount(counts)} из {cards.length - counts.unscheduled} принято · проблем: {deliveryProblemCount(counts)}
                 </span>
                 <button type="button" className="ghost deliveries-add" onClick={() => setSupplierTarget({ shop })}>+ Поставщик</button>
               </header>
@@ -207,7 +212,9 @@ export const DeliveriesPanel = ({ session }: { session: Session }) => {
                   >
                     <span className="delivery-card-top">
                       <strong>{card.supplier.name}</strong>
-                      <span>{formatClockMinutes(card.supplier.windowStartMinutes)}–{formatClockMinutes(card.supplier.windowEndMinutes)}</span>
+                      {hasDeliverySchedule(card.supplier, today) && (
+                        <span>{formatClockMinutes(card.supplier.windowStartMinutes)}–{formatClockMinutes(card.supplier.windowEndMinutes)}</span>
+                      )}
                     </span>
                     <span className="delivery-card-bottom">
                       <span className={`delivery-status status-${card.status}`}>{STATUS_LABELS[card.status]}</span>
@@ -349,8 +356,12 @@ const ReceiptModal = ({
     }
   };
 
+  const windowLabel = hasDeliverySchedule(supplier, date)
+    ? `${formatClockMinutes(supplier.windowStartMinutes)}–${formatClockMinutes(supplier.windowEndMinutes)}`
+    : 'Без расписания';
+
   return (
-    <Modal title={`${supplier.name} · ${formatClockMinutes(supplier.windowStartMinutes)}–${formatClockMinutes(supplier.windowEndMinutes)}`} onClose={onClose}>
+    <Modal title={`${supplier.name} · ${windowLabel}`} onClose={onClose}>
       <form className="deliveries-form" onSubmit={save}>
         <Feedback error={error} />
         <label>
@@ -405,14 +416,14 @@ const SupplierModal = ({
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
-    const windowStartMinutes = parseClockMinutes(start);
-    const windowEndMinutes = parseClockMinutes(end);
-    if (windowStartMinutes === null || windowEndMinutes === null || windowEndMinutes <= windowStartMinutes) {
-      setError('Окно доставки должно заканчиваться позже, чем начинается.');
+    if (!weekdays.length && (!supplier || supplier.weekdays.length > 0)) {
+      setError('Выберите хотя бы один день недели.');
       return;
     }
-    if (!weekdays.length) {
-      setError('Выберите хотя бы один день недели.');
+    const windowStartMinutes = weekdays.length ? parseClockMinutes(start) : supplier?.windowStartMinutes ?? 7 * 60;
+    const windowEndMinutes = weekdays.length ? parseClockMinutes(end) : supplier?.windowEndMinutes ?? 8 * 60;
+    if (windowStartMinutes === null || windowEndMinutes === null || windowEndMinutes <= windowStartMinutes) {
+      setError('Окно доставки должно заканчиваться позже, чем начинается.');
       return;
     }
     const payload: DeliverySupplierInput = { name: name.trim(), windowStartMinutes, windowEndMinutes, weekdays };
@@ -448,16 +459,6 @@ const SupplierModal = ({
           Поставщик
           <input value={name} maxLength={80} onChange={(event) => setName(event.target.value)} placeholder="Например, Молочный двор" required />
         </label>
-        <div className="deliveries-window">
-          <label>
-            Окно с
-            <input type="time" step={300} value={start} onChange={(event) => setStart(event.target.value)} required />
-          </label>
-          <label>
-            до
-            <input type="time" step={300} value={end} onChange={(event) => setEnd(event.target.value)} required />
-          </label>
-        </div>
         <div className="deliveries-weekdays" role="group" aria-label="Дни поставки">
           {WEEKDAYS.map(({ day, label }) => (
             <label key={day} className={weekdays.includes(day) ? 'active' : ''}>
@@ -466,6 +467,18 @@ const SupplierModal = ({
             </label>
           ))}
         </div>
+        {weekdays.length > 0 ? (
+          <div className="deliveries-window">
+            <label>
+              Окно с
+              <input type="time" step={300} value={start} onChange={(event) => setStart(event.target.value)} required />
+            </label>
+            <label>
+              до
+              <input type="time" step={300} value={end} onChange={(event) => setEnd(event.target.value)} required />
+            </label>
+          </div>
+        ) : <p>Выберите дни, чтобы задать окно доставки.</p>}
         <div className="deliveries-form-actions">
           <button disabled={saving}>{supplier ? 'Сохранить' : 'Добавить'}</button>
           {supplier && <button type="button" className="danger" disabled={saving} onClick={() => void remove()}>Удалить</button>}

@@ -589,10 +589,11 @@ export type DeliverySupplier = {
   windowStartMinutes: number;
   windowEndMinutes: number;
   weekdays: number[];
+  scheduleStartsOn?: string | null;
   createdAt: string;
 };
 
-export type DeliverySupplierInput = Omit<DeliverySupplier, 'id' | 'shopId' | 'createdAt'>;
+export type DeliverySupplierInput = Omit<DeliverySupplier, 'id' | 'shopId' | 'createdAt' | 'scheduleStartsOn'>;
 
 export type DeliveryReceipt = {
   supplierId: string;

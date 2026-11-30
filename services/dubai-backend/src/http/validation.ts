@@ -344,7 +344,6 @@ export const subcategorySchema = z.object({
 
 const deliveryWeekdaysSchema = z
   .array(z.number().int().min(0).max(6))
-  .min(1, 'Выберите хотя бы один день недели.')
   .max(7)
   .transform((days) => Array.from(new Set(days)).sort((a, b) => a - b));
 

@@ -6,14 +6,14 @@ import { createAutoAppUpdate } from './autoAppUpdate';
 const CHECK_INTERVAL_MS = 5 * 60_000;
 const IDLE_CHECK_INTERVAL_MS = 30_000;
 
-export const AutoAppUpdateContext = createContext<(() => () => void) | null>(null);
+export const AutoAppUpdateContext = createContext<((markReleaseAsActivity: boolean) => () => void) | null>(null);
 
 // Native dialogs and drafts can remain open even with the keyboard hidden.
-export const useBlockAutoAppUpdate = (blocked: boolean) => {
+export const useBlockAutoAppUpdate = (blocked: boolean, { markReleaseAsActivity = true } = {}) => {
   const block = useContext(AutoAppUpdateContext);
   useLayoutEffect(() => {
-    if (blocked) return block?.();
-  }, [blocked, block]);
+    if (blocked) return block?.(markReleaseAsActivity);
+  }, [blocked, block, markReleaseAsActivity]);
 };
 
 export const useAutoAppUpdate = () => {
@@ -71,11 +71,11 @@ export const useAutoAppUpdate = () => {
   }, []);
 
   const markActivity = useCallback(() => updater.current?.markActivity(), []);
-  const blockReload = useCallback(() => {
+  const blockReload = useCallback((markReleaseAsActivity: boolean) => {
     blockers.current += 1;
     return () => {
       blockers.current -= 1;
-      updater.current?.markActivity();
+      if (markReleaseAsActivity) updater.current?.markActivity();
     };
   }, []);
   return { markActivity, blockReload };

@@ -8,7 +8,7 @@ const {
   upsertDeliveryReceiptSchema,
 } = require('../dist/http/validation');
 
-test('delivery supplier payloads require a name, an ordered window and weekdays', () => {
+test('delivery supplier payloads validate the name, window and weekdays, including an empty schedule', () => {
   const parsed = createDeliverySupplierSchema.parse({
     shopId: 'shop_1',
     name: ' Молочный двор ',
@@ -20,7 +20,8 @@ test('delivery supplier payloads require a name, an ordered window and weekdays'
   assert.deepEqual(parsed.weekdays, [1, 5]);
 
   assert.throws(() => updateDeliverySupplierSchema.parse({ name: 'X', windowStartMinutes: 480, windowEndMinutes: 420, weekdays: [1] }));
-  assert.throws(() => updateDeliverySupplierSchema.parse({ name: 'X', windowStartMinutes: 420, windowEndMinutes: 480, weekdays: [] }));
+  assert.deepEqual(updateDeliverySupplierSchema.parse({ name: 'X', windowStartMinutes: 420, windowEndMinutes: 480, weekdays: [] }).weekdays, []);
+  assert.throws(() => updateDeliverySupplierSchema.parse({ name: 'X', windowStartMinutes: 420, windowEndMinutes: 480, weekdays: [7] }));
   assert.throws(() => updateDeliverySupplierSchema.parse({ name: '', windowStartMinutes: 420, windowEndMinutes: 480, weekdays: [1] }));
 });
 

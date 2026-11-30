@@ -5192,7 +5192,8 @@ input[type='datetime-local'] {
   border-color: #9fb3a6;
 }
 
-.delivery-card.status-on_time { background: #fff; border-color: #cfe6d7; }
+.delivery-card.status-on_time,
+.delivery-card.status-received { background: #fff; border-color: #cfe6d7; }
 .delivery-card.status-late,
 .delivery-card.status-no_photo { background: #fffaf0; border-color: #f1d9a8; }
 .delivery-card.status-missed { background: #fff4f3; border-color: #efb4ae; }
@@ -5229,7 +5230,8 @@ input[type='datetime-local'] {
   white-space: nowrap;
 }
 
-.delivery-status.status-on_time { background: #e3f3e8; color: #23683f; }
+.delivery-status.status-on_time,
+.delivery-status.status-received { background: #e3f3e8; color: #23683f; }
 .delivery-status.status-late,
 .delivery-status.status-no_photo { background: #fbecc9; color: #7a4f0b; }
 .delivery-status.status-missed { background: #fbe1de; color: #a3271e; }

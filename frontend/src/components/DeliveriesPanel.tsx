@@ -8,6 +8,7 @@ import { DeliveryReceipt, DeliverySupplier, Session, Shop } from '../types/model
 import {
   deliveryStatus,
   formatClockMinutes,
+  hasDeliverySchedule,
   isDeliveryDay,
   moscowDateKey,
   moscowMinutes,
@@ -33,7 +34,8 @@ const windowText = (supplier: DeliverySupplier) =>
   `Окно ${formatClockMinutes(supplier.windowStartMinutes)}–${formatClockMinutes(supplier.windowEndMinutes)}`;
 
 const cardState = (status: DeliveryStatus, supplier: DeliverySupplier, nowMinutes: number): CardState => {
-  if (status === 'on_time') return 'accepted';
+  if (status === 'on_time' || status === 'received') return 'accepted';
+  if (status === 'unscheduled') return 'later';
   if (status === 'expected') return nowMinutes >= supplier.windowStartMinutes ? 'now' : 'later';
   return status;
 };
@@ -118,8 +120,9 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
     const nowMinutes = moscowMinutes(now);
     const receiptBySupplier = new Map(receipts.filter((item) => item.date === today).map((item) => [item.supplierId, item]));
     return suppliers
-      .filter((supplier) => supplier.shopId === shopId && isDeliveryDay(supplier, today))
-      .sort((a, b) => a.windowStartMinutes - b.windowStartMinutes || a.name.localeCompare(b.name, 'ru'))
+      .filter((supplier) => supplier.shopId === shopId && (!hasDeliverySchedule(supplier, today) || isDeliveryDay(supplier, today)))
+      .sort((a, b) => Number(hasDeliverySchedule(b, today)) - Number(hasDeliverySchedule(a, today))
+        || a.windowStartMinutes - b.windowStartMinutes || a.name.localeCompare(b.name, 'ru'))
       .map((supplier) => {
         const receipt = receiptBySupplier.get(supplier.id);
         return { supplier, receipt, state: cardState(deliveryStatus(supplier, today, receipt, now), supplier, nowMinutes) };
@@ -127,6 +130,7 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
   }, [suppliers, receipts, shopId, today, now]);
 
   const acceptedCount = cards.filter((card) => card.receipt).length;
+  const deliveryCount = cards.filter((card) => card.receipt || hasDeliverySchedule(card.supplier, today)).length;
   const missed = cards.filter((card) => card.state === 'missed');
   const shopName = shops.find((shop) => shop.id === shopId)?.name ?? session.user.shopName ?? '';
   const hasSuppliers = suppliers.some((supplier) => supplier.shopId === shopId);
@@ -191,6 +195,7 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
 
   const renderCard = ({ supplier, receipt, state }: Card) => {
     const colors = STATE_COLORS[state];
+    const scheduled = hasDeliverySchedule(supplier, today);
     const needsMark = !receipt;
     const needsPhoto = receipt && !receipt.hasInvoicePhoto;
     return (
@@ -198,11 +203,13 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
         <View style={styles.cardTop}>
           <View style={styles.cardTitleWrap}>
             <Text style={[styles.cardTitle, { fontSize: fs(21) }]}>{supplier.name}</Text>
-            <Text style={[styles.cardWindow, { fontSize: fs(17) }]}>{windowText(supplier)}</Text>
+            <Text style={[styles.cardWindow, { fontSize: fs(17) }]}>{scheduled ? windowText(supplier) : 'Без расписания'}</Text>
           </View>
-          <View style={[styles.pill, { backgroundColor: colors.pill }]}>
-            <Text style={[styles.pillText, { color: colors.pillText, fontSize: fs(15) }]}>{STATE_LABEL[state]}</Text>
-          </View>
+          {(scheduled || receipt) && (
+            <View style={[styles.pill, { backgroundColor: colors.pill }]}>
+              <Text style={[styles.pillText, { color: colors.pillText, fontSize: fs(15) }]}>{STATE_LABEL[state]}</Text>
+            </View>
+          )}
         </View>
         {receipt && (
           <Text style={[styles.receiptLine, { color: receipt.hasInvoicePhoto ? colors.pillText : STATE_COLORS.no_photo.pillText, fontSize: fs(16) }]}>
@@ -275,11 +282,11 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
               <View style={styles.progressHead}>
                 <Text style={[styles.progressTitle, { fontSize: fs(19) }]}>Поставки сегодня</Text>
                 <Text style={[styles.progressCount, { fontSize: fs(17) }]}>
-                  {acceptedCount} из {cards.length} принято
+                  {acceptedCount} из {deliveryCount} принято
                 </Text>
               </View>
               <View style={styles.progressTrack}>
-                <View style={[styles.progressFill, { width: `${Math.round((acceptedCount / cards.length) * 100)}%` }]} />
+                <View style={[styles.progressFill, { width: `${deliveryCount ? Math.round((acceptedCount / deliveryCount) * 100) : 0}%` }]} />
               </View>
             </View>
 

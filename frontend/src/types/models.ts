@@ -247,6 +247,7 @@ export type DeliverySupplier = {
   windowStartMinutes: number;
   windowEndMinutes: number;
   weekdays: number[];
+  scheduleStartsOn?: string | null;
   createdAt: string;
 };
 

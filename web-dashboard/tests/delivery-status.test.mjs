@@ -43,6 +43,15 @@ test('unmarked deliveries are expected until the window ends, then missed', () =
 
 test('statuses are counted per kind', () => {
   assert.deepEqual(countDeliveryStatuses(['on_time', 'late', 'on_time', 'missed']), {
-    on_time: 2, late: 1, no_photo: 0, missed: 1, expected: 0,
+    on_time: 2, late: 1, no_photo: 0, missed: 1, expected: 0, unscheduled: 0, received: 0,
   });
+});
+
+test('unscheduled deliveries can be received after the placeholder window and never become overdue', () => {
+  const date = '2026-11-09';
+  const now = at(date, '12:00');
+  const unscheduled = { ...schedule, weekdays: [] };
+  assert.equal(deliveryStatus(unscheduled, date, null, now), 'unscheduled');
+  assert.equal(deliveryStatus(unscheduled, date, { receivedAt: now.toISOString(), hasInvoicePhoto: true }, now), 'received');
+  assert.equal(deliveryStatus(unscheduled, date, { receivedAt: now.toISOString(), hasInvoicePhoto: false }, now), 'no_photo');
 });

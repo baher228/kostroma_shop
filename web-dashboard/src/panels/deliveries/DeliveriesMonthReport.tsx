@@ -95,7 +95,7 @@ export const DeliveriesMonthReport = ({ report }: { report: DeliveryMonthReport 
             <tr key={supplier.name}>
               <th scope="row">{supplier.name}</th>
               <td>{supplier.due}</td>
-              <td className={supplier.due && supplier.late / supplier.due > SUPPLIER_ALERT_LATE_SHARE ? 'alert' : ''}>{supplier.late}</td>
+              <td className={supplier.onTimeShare !== null && supplier.onTimeShare < 1 - SUPPLIER_ALERT_LATE_SHARE ? 'alert' : ''}>{supplier.late}</td>
               <td><ShareBar value={supplier.onTimeShare === null ? null : Math.round(supplier.onTimeShare * 100)} tone="supplier" /></td>
               <td>{supplier.avgLateMinutes === null ? '—' : `${Math.round(supplier.avgLateMinutes)} мин`}</td>
             </tr>

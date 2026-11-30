@@ -376,5 +376,6 @@ export const deliveryReceiptKeySchema = z.object({
 
 export const upsertDeliveryReceiptSchema = deliveryReceiptKeySchema.extend({
   receivedAt: z.string().datetime({ offset: true }),
+  mode: z.literal('arrival').optional(),
   removePhoto: z.enum(['true', 'false']).optional(),
 });

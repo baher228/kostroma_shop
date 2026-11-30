@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useBlockAutoAppUpdate } from '../hooks/useAutoAppUpdate';
 
 const TIME_STEP_MINUTES = 5;
 const TIME_ROW_HEIGHT = 48;
@@ -52,6 +53,7 @@ type Props = {
 export const InventoryDateTimeBar = ({ date, time, onChangeDate, onChangeTime }: Props) => {
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [timeOpen, setTimeOpen] = useState(false);
+  useBlockAutoAppUpdate(calendarOpen || timeOpen);
   const [visibleMonth, setVisibleMonth] = useState(() => {
     const [year, month] = date.split('-').map(Number);
     return { year, month: month - 1 };

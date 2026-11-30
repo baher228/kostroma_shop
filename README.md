@@ -227,8 +227,8 @@ Create the worker project once in the same Expo account, copy its project ID, th
 
 EAS Update is enabled in both apps through `expo-updates`, `runtimeVersion.policy = appVersion`, and per-app EAS channels.
 
-- Dashboard APK downloads are `preview` builds, so automatic OTA updates publish to each project's `preview` branch and keep its `preview` channel pointed at that branch.
-- `production` builds receive OTA updates from the `production` channel when the workflow is run manually with `channel=production`.
+- Dashboard APK downloads use the `preview` channel. Matching pushes to the default branch publish to both `preview` and `production`; manual runs publish to the selected channel.
+- The tablet checks for updates on return to the foreground and every five minutes while open. Once an update is downloaded, it restarts after five minutes without interaction, deferring while a protected editor, unsent draft, save, or active audio recording is open.
 - Native/runtime changes still require a new EAS build; JS/asset-only changes can ship through `Update Expo app`.
 
 ## Audio QC: sherpa-onnx VAD

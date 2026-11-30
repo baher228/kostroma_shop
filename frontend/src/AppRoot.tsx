@@ -3,12 +3,13 @@ import { AuthProvider, useAuth } from './auth/AuthProvider';
 import { AudioQcProvider } from './features/audioQc/AudioQcProvider';
 import { LoginScreen } from './screens/LoginScreen';
 import { StockScreen } from './screens/StockScreen';
-import { useAutoAppUpdate } from './hooks/useAutoAppUpdate';
+import { AutoAppUpdateContext, useAutoAppUpdate, useBlockAutoAppUpdate } from './hooks/useAutoAppUpdate';
 
 const topInset = Platform.OS === 'android' ? (NativeStatusBar.currentHeight ?? 0) + 12 : 0;
 
 const AppContent = () => {
   const { loading, session, login, logout } = useAuth();
+  useBlockAutoAppUpdate(loading);
 
   if (loading) {
     return (
@@ -31,12 +32,14 @@ const AppContent = () => {
 };
 
 export const AppRoot = () => {
-  const markActivity = useAutoAppUpdate();
+  const { markActivity, blockReload } = useAutoAppUpdate();
   return (
-    <View style={styles.root} onTouchStart={markActivity}>
-      <AuthProvider>
-        <AppContent />
-      </AuthProvider>
+    <View style={styles.root} onTouchStart={markActivity} onTouchMove={markActivity} onTouchEnd={markActivity}>
+      <AutoAppUpdateContext.Provider value={blockReload}>
+        <AuthProvider>
+          <AppContent />
+        </AuthProvider>
+      </AutoAppUpdateContext.Provider>
     </View>
   );
 };

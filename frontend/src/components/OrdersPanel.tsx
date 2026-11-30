@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useBlockAutoAppUpdate } from '../hooks/useAutoAppUpdate';
 import {
   ActivityIndicator,
   Alert,
@@ -162,9 +163,19 @@ export const OrdersPanel = ({ session }: OrdersPanelProps) => {
   const [table, setTable] = useState<StockTable | null>(null);
   const [activeBusinessCategory, setActiveBusinessCategory] = useState<BusinessCategory>(DEFAULT_BUSINESS_CATEGORY);
   const [packsByProduct, setPacksByProduct] = useState<Record<string, string>>({});
+  const [originalPacksByProduct, setOriginalPacksByProduct] = useState<Record<string, string>>({});
   const [metaUnitsByProduct, setMetaUnitsByProduct] = useState<Record<string, string>>({});
   const [metaMinByProduct, setMetaMinByProduct] = useState<Record<string, string>>({});
   const [metaMaxByProduct, setMetaMaxByProduct] = useState<Record<string, string>>({});
+  const hasDraft = (table?.rows ?? []).some((row) => {
+    const id = row.productId;
+    if (!canManage) return (packsByProduct[id] ?? '') !== (originalPacksByProduct[id] ?? '');
+    const asInput = (value: number | null) => value === null ? '' : String(value);
+    return (metaUnitsByProduct[id] ?? '') !== asInput(row.unitsInPack) ||
+      (metaMinByProduct[id] ?? '') !== asInput(row.minStockUnits) ||
+      (metaMaxByProduct[id] ?? '') !== asInput(row.maxStockUnits);
+  });
+  useBlockAutoAppUpdate(hasDraft || submittingOrder || Object.values(savingByProduct).some(Boolean));
   const orderDate = activeBusinessCategory === 'Молоко'
     ? nextOrderDate()
     : activeBusinessCategory === 'Деликатесы'
@@ -198,6 +209,7 @@ export const OrdersPanel = ({ session }: OrdersPanelProps) => {
       const preferred = preferredDate(nextTable.dates);
       if (!preferred) {
         setPacksByProduct({});
+        setOriginalPacksByProduct({});
         return;
       }
 
@@ -213,6 +225,7 @@ export const OrdersPanel = ({ session }: OrdersPanelProps) => {
         defaults[row.productId] = savedPacksByProduct[row.productId] ?? (suggested > 0 ? String(suggested) : '');
       }
       setPacksByProduct(defaults);
+      setOriginalPacksByProduct(defaults);
     } catch (loadError) {
       setError(errorMessage(loadError));
     } finally {
@@ -311,6 +324,7 @@ export const OrdersPanel = ({ session }: OrdersPanelProps) => {
         items,
       });
       setOrders((current) => [...createdOrders.reverse(), ...current]);
+      setOriginalPacksByProduct(packsByProduct);
       setSubmittedByProduct(Object.fromEntries(rowsToSubmit.map(({ row }) => [row.productId, true])));
       Alert.alert('Заказ отправлен', 'Заказ успешно отправлен.');
     } catch (createError) {

@@ -10,6 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useBlockAutoAppUpdate } from '../hooks/useAutoAppUpdate';
 import { shopsApi } from '../api/shops';
 import { usersApi } from '../api/users';
 import { MACHINE_NUMBERS } from '../constants/dashboard';
@@ -51,6 +52,12 @@ export const UsersPanel = ({ session }: UsersPanelProps) => {
 
   const [shopPickerUserId, setShopPickerUserId] = useState<string | null>(null);
   const [shopPickerTarget, setShopPickerTarget] = useState<'create-user' | 'existing-user' | null>(null);
+  useBlockAutoAppUpdate(
+    saving || creatingShop || Boolean(
+      firstName || lastName || username || password || newShopName || shopPickerTarget ||
+      assigningUserId || updatingShopId || deletingShopId,
+    ),
+  );
 
   const loadData = async () => {
     try {

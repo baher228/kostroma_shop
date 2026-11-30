@@ -2,6 +2,7 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Linking, Modal, Pressable, RefreshControl, SafeAreaView, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { deliveriesApi } from '../api/deliveries';
+import { useBlockAutoAppUpdate } from '../hooks/useAutoAppUpdate';
 import { useMinuteClock } from '../hooks/useMinuteClock';
 import { DeliveryReceipt, DeliverySupplier, Session, Shop } from '../types/models';
 import {
@@ -74,6 +75,7 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
   const [error, setError] = useState('');
   const [cameraTarget, setCameraTarget] = useState<{ supplier: DeliverySupplier; date: string } | null>(null);
   const [sending, setSending] = useState(false);
+  useBlockAutoAppUpdate(cameraTarget !== null || sending);
   const [cameraReady, setCameraReady] = useState(false);
   const cameraRef = useRef<CameraView | null>(null);
   const sendingRef = useRef(false);

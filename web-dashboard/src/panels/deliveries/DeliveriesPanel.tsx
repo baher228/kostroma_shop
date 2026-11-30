@@ -432,7 +432,8 @@ const SupplierModal = ({
     try {
       if (supplier) await api.deliveries.updateSupplier(session.token, supplier.id, payload);
       else await api.deliveries.createSupplier(session.token, { ...payload, shopId: shop.id });
-      await onSaved(`Поставщик «${payload.name}» сохранён.`);
+      const firstSchedule = supplier?.weekdays.length === 0 && weekdays.length > 0;
+      await onSaved(`Поставщик «${payload.name}» сохранён.${firstSchedule ? ' Расписание действует с завтрашнего дня.' : ''}`);
     } catch (err) {
       setError(messageOf(err));
       setSaving(false);

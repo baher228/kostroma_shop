@@ -97,7 +97,7 @@ export const updateDeliverySupplier = async (
       SET name = $2, window_start_minutes = $3, window_end_minutes = $4, weekdays = $5::smallint[],
         schedule_starts_on = CASE
           WHEN cardinality(weekdays) = 0 AND cardinality($5::smallint[]) > 0
-          THEN (NOW() AT TIME ZONE 'Europe/Moscow')::date
+          THEN (NOW() AT TIME ZONE 'Europe/Moscow')::date + 1
           ELSE schedule_starts_on
         END,
         updated_at = NOW()

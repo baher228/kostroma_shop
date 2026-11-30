@@ -56,16 +56,16 @@ test('month report skips pending deliveries and days before a supplier existed',
 
 test('month report includes actual unscheduled deliveries and starts counting misses from schedule activation', () => {
   const suppliers = [
-    { ...supplier('a', 'les', 'Молпром'), scheduleStartsOn: '2026-11-04' },
+    { ...supplier('a', 'les', 'Молпром'), weekdays: [3], scheduleStartsOn: '2026-11-04' },
     { ...supplier('b', 'les', 'Караваево'), weekdays: [] },
   ];
   const receipts = [
-    receipt('a', '2026-11-02', 12, 0, true),
+    receipt('a', '2026-11-03', 12, 0, true),
     receipt('b', '2026-11-03', 12, 0, false),
   ];
   const report = buildDeliveryMonthReport({ shops, suppliers, receipts, today: '2026-11-04', now: new Date(iso('2026-11-04', 12)) });
 
-  assert.deepEqual(report.shops[0].cells.slice(0, 4).map((cell) => cell.problems), [null, 0, 1, 1]);
+  assert.deepEqual(report.shops[0].cells.slice(0, 4).map((cell) => cell.problems), [null, null, 1, 1]);
   assert.equal(report.counts.received, 1);
   assert.equal(report.counts.no_photo, 1);
   assert.equal(report.counts.missed, 1);

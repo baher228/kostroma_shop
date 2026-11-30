@@ -26,6 +26,7 @@ import { UsersPanel } from '../components/UsersPanel';
 import { FobQrCard } from '../components/FobQrCard';
 import { FobScannerPanel } from '../components/FobScannerPanel';
 import { useAppUpdate } from '../hooks/useAppUpdate';
+import { useBlockAutoAppUpdate } from '../hooks/useAutoAppUpdate';
 import { useHomePreferences } from '../hooks/useHomePreferences';
 import { AppIcon } from '../components/home/AppIcon';
 import { HomePanel } from '../components/home/HomePanel';
@@ -380,6 +381,10 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
   const [editingCell, setEditingCell] = useState<EditingCell | null>(null);
   const [editingValue, setEditingValue] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
+  useBlockAutoAppUpdate(
+    editingCell !== null || savingEdit || isAddProductModalOpen || addingProduct || isShopPickerOpen ||
+    previousInventory !== null || submittingInventory || Object.values(pendingKeys).some(Boolean),
+  );
 
   useEffect(() => {
     if (activeTab === 'stock' || activeTab === 'inventory' || activeTab === 'markdown') {

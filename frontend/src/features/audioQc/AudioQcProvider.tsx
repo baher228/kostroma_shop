@@ -1,5 +1,6 @@
 import { createContext, ReactNode, useContext } from 'react';
 import { Session } from '../../types/models';
+import { useBlockAutoAppUpdate } from '../../hooks/useAutoAppUpdate';
 import { AudioQcControllerValue } from './audioQcTypes';
 import { useAudioQcController } from './useAudioQcController';
 
@@ -12,6 +13,7 @@ type AudioQcProviderProps = {
 
 export const AudioQcProvider = ({ session, children }: AudioQcProviderProps) => {
   const value = useAudioQcController(session);
+  useBlockAutoAppUpdate(value.isRecording || value.isPolicySaving, { markReleaseAsActivity: false });
   return <AudioQcContext.Provider value={value}>{children}</AudioQcContext.Provider>;
 };
 

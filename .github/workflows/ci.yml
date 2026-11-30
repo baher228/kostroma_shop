@@ -60,6 +60,9 @@ jobs:
       - name: Run backend/mobile CI checks
         run: npm run ci
 
+      - name: Verify tablet update scheduling
+        run: node --experimental-strip-types --test scripts/tablet-auto-update.test.mjs
+
       - name: Validate deployment env generation
         run: node --test scripts/write-production-env.test.mjs
 

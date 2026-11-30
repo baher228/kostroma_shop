@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { BarcodeScanningResult, CameraView, useCameraPermissions } from 'expo-camera';
 import { fobApi } from '../api/fob';
+import { useBlockAutoAppUpdate } from '../hooks/useAutoAppUpdate';
 import { Session, WorkerCheckInEvent, WorkerCheckInStatus } from '../types/models';
 
 type ScanResult = {
@@ -36,6 +37,7 @@ export const FobScannerPanel = ({ session }: { session: Session }) => {
   const [permission, requestPermission] = useCameraPermissions();
   const [scanning, setScanning] = useState(true);
   const [saving, setSaving] = useState(false);
+  useBlockAutoAppUpdate(saving);
   const [error, setError] = useState('');
   const [lastResult, setLastResult] = useState<ScanResult | null>(null);
 

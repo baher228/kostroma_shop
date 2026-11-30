@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useBlockAutoAppUpdate } from "../hooks/useAutoAppUpdate";
 import {
   ActivityIndicator,
   Alert,
@@ -192,6 +193,10 @@ export const TasksPanel = ({ session, fullHeight = false, onTasksViewed }: Tasks
   const [instructionTask, setInstructionTask] = useState<Task | null>(null);
   const [pendingTaskIds, setPendingTaskIds] = useState<Record<string, boolean>>({});
   const [cameraTaskId, setCameraTaskId] = useState<string | null>(null);
+  useBlockAutoAppUpdate(
+    Boolean(title || cameraTaskId || instructionTask || deadlineDate) ||
+    deadlineNow || requiresPhotoConfirmation || showCalendar || savingTask || Object.values(pendingTaskIds).some(Boolean),
+  );
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {

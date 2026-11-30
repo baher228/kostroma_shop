@@ -1,6 +1,7 @@
 ﻿import { ActivityIndicator, Platform, Pressable, SafeAreaView, StatusBar as NativeStatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useState } from 'react';
 import { useAppUpdate } from '../hooks/useAppUpdate';
+import { useBlockAutoAppUpdate } from '../hooks/useAutoAppUpdate';
 
 type LoginScreenProps = {
   onSubmit: (username: string, password: string) => Promise<void>;
@@ -15,6 +16,7 @@ export const LoginScreen = ({ onSubmit }: LoginScreenProps) => {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const { checkingUpdate, checkForAppUpdate } = useAppUpdate();
+  useBlockAutoAppUpdate(submitting || Boolean(username || password));
 
   const handleSubmit = async () => {
     if (!username.trim() || !password.trim()) {

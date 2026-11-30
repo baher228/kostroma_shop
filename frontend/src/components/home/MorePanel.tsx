@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useBlockAutoAppUpdate } from '../../hooks/useAutoAppUpdate';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Session } from '../../types/models';
 import { AppIcon } from './AppIcon';
@@ -39,6 +40,7 @@ export const MorePanel = ({
 }: MorePanelProps) => {
   const [orderOpen, setOrderOpen] = useState(false);
   const [fontOpen, setFontOpen] = useState(false);
+  useBlockAutoAppUpdate(orderOpen || fontOpen);
   const fs = (size: number) => Math.round(size * fontScale);
   const { user } = session;
   const profileDetails = [

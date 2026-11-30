@@ -59,9 +59,9 @@ export const SupportPanel = ({ session }: { session: Session }) => {
   const [replyBody, setReplyBody] = useState("");
   const [replyPhotoUrl, setReplyPhotoUrl] = useState("");
   const [sending, setSending] = useState(false);
-  useBlockAutoAppUpdate(sending || Boolean(subject || body || photoUrl || replyBody || replyPhotoUrl));
   const [activeThreadId, setActiveThreadId] = useState("");
   const [chatMode, setChatMode] = useState(false);
+  useBlockAutoAppUpdate(sending || Boolean(subject || body || photoUrl || (chatMode && (replyBody || replyPhotoUrl))));
   const [keyboardInset, setKeyboardInset] = useState(0);
   const [windowHeight, setWindowHeight] = useState(baseWindowHeightRef.current);
   const canManage = session.user.role === "manager";

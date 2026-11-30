@@ -15,7 +15,6 @@ import {
   createDeliverySupplier,
   deleteDeliveryReceipt,
   deleteDeliverySupplier,
-  getDeliveryReceipt,
   getDeliveryReceiptPhoto,
   getDeliverySupplier,
   listDeliveryReceipts,
@@ -137,9 +136,7 @@ export const registerDeliveryRoutes = (app: Express) => {
           res.status(400).json({ message: 'Отметить приёмку можно только за сегодня.' });
           return;
         }
-        // Shop staff can't pick the arrival time: it is the moment of the first mark.
-        const existing = await getDeliveryReceipt(payload.supplierId, payload.date);
-        receivedAt = existing?.receivedAt ?? new Date().toISOString();
+        receivedAt = new Date().toISOString();
       }
       let photo: { key: string; contentType: string } | null | undefined = isManager && payload.removePhoto === 'true' ? null : undefined;
       if (req.file) {
@@ -161,6 +158,8 @@ export const registerDeliveryRoutes = (app: Express) => {
         supplierId: payload.supplierId,
         date: payload.date,
         receivedAt: new Date(receivedAt).toISOString(),
+        // Photo attachments and concurrent retries preserve the original arrival time.
+        preserveReceivedAt: !isManager,
         photo,
       });
       await removePhotoQuietly(replacedPhotoKey);

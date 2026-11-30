@@ -23,3 +23,4 @@ require('./product.creation.test');
 require('./inventory.submissions.test');
 require('./management.mutations.test');
 require('./deliveries.test');
+require('./deliveries.routes.test');

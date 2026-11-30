@@ -72,6 +72,11 @@ test('delivery receipt upsert keeps the stored photo unless a new one or removal
   assert.equal(replaced.replacedPhotoKey, 'deliveries/old.jpg');
   assert.equal(replaced.receipt.hasInvoicePhoto, true);
   assert.equal(calls.at(-1).params[5], false);
+  assert.equal(calls.at(-1).params[6], false);
+
+  await upsertDeliveryReceipt({ supplierId: 'dsup_1', date: '2026-11-09', receivedAt: '2026-11-09T05:00:00.000Z', preserveReceivedAt: true });
+  assert.equal(calls.at(-1).params[6], true);
+  assert.match(calls.at(-1).sql, /received_at = CASE WHEN \$7::boolean THEN delivery_receipts.received_at/);
 
   delete require.cache[opsDbPath];
 });

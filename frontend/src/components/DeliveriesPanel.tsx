@@ -1,7 +1,8 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Modal, Pressable, RefreshControl, SafeAreaView, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { deliveriesApi } from '../api/deliveries';
+import { useMinuteClock } from '../hooks/useMinuteClock';
 import { DeliveryReceipt, DeliverySupplier, Session, Shop } from '../types/models';
 import {
   deliveryStatus,
@@ -64,8 +65,8 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
   const fs = (size: number) => Math.round(size * fontScale);
   const canManage = session.user.role === 'manager';
   const [shopId, setShopId] = useState<string | null>(session.user.shopId ?? null);
-  const [today, setToday] = useState(() => moscowDateKey());
-  const [now, setNow] = useState(() => new Date());
+  const now = useMinuteClock();
+  const today = moscowDateKey(now);
   const [suppliers, setSuppliers] = useState<DeliverySupplier[]>([]);
   const [receipts, setReceipts] = useState<DeliveryReceipt[]>([]);
   const [loading, setLoading] = useState(true);
@@ -73,7 +74,10 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
   const [error, setError] = useState('');
   const [cameraTarget, setCameraTarget] = useState<DeliverySupplier | null>(null);
   const [sending, setSending] = useState(false);
+  const [cameraReady, setCameraReady] = useState(false);
   const cameraRef = useRef<CameraView | null>(null);
+  const sendingRef = useRef(false);
+  const loadVersion = useRef(0);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
 
   useEffect(() => {
@@ -81,29 +85,30 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
   }, [shopId, shops]);
 
   const load = useCallback(async () => {
-    const dateKey = moscowDateKey();
+    if (sendingRef.current) return;
+    const version = ++loadVersion.current;
     try {
-      const board = await deliveriesApi.board(session.token, dateKey);
-      setToday(dateKey);
-      setNow(new Date());
+      const board = await deliveriesApi.board(session.token, today);
+      if (version !== loadVersion.current) return;
       setSuppliers(board.suppliers);
       setReceipts(board.receipts);
       setError('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось загрузить приёмку.');
+      if (version === loadVersion.current) setError(err instanceof Error ? err.message : 'Не удалось загрузить приёмку.');
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (version === loadVersion.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [session.token]);
+  }, [session.token, today]);
 
   useEffect(() => {
     void load();
     const reload = setInterval(() => void load(), 2 * 60_000);
-    const tick = setInterval(() => setNow(new Date()), 30_000);
     return () => {
       clearInterval(reload);
-      clearInterval(tick);
+      loadVersion.current += 1;
     };
   }, [load]);
 
@@ -125,6 +130,8 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
   const hasSuppliers = suppliers.some((supplier) => supplier.shopId === shopId);
 
   const openCamera = async (supplier: DeliverySupplier) => {
+    setError('');
+    setCameraReady(false);
     if (cameraPermission?.granted) {
       setCameraTarget(supplier);
       return;
@@ -142,6 +149,9 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
   };
 
   const send = async (supplier: DeliverySupplier, withPhoto: boolean) => {
+    if (sendingRef.current) return;
+    sendingRef.current = true;
+    loadVersion.current += 1;
     setSending(true);
     try {
       let photoUri: string | undefined;
@@ -156,7 +166,7 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
       const receipt = await deliveriesApi.markReceived(session.token, {
         supplierId: supplier.id,
         date: today,
-        receivedAt: new Date().toISOString(),
+        receivedAt: receipts.find((item) => item.supplierId === supplier.id && item.date === today)?.receivedAt ?? new Date().toISOString(),
         photoUri,
       });
       setReceipts((current) => [...current.filter((item) => !(item.supplierId === receipt.supplierId && item.date === receipt.date)), receipt]);
@@ -165,7 +175,10 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось отметить приёмку.');
     } finally {
+      sendingRef.current = false;
       setSending(false);
+      setLoading(false);
+      setRefreshing(false);
     }
   };
 
@@ -194,6 +207,7 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
         {(needsMark || needsPhoto) && (
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel={`${supplier.name} — сфотографировать накладную`}
             style={({ pressed }) => [styles.markButton, { backgroundColor: colors.button }, pressed && styles.pressed]}
             onPress={() => void openCamera(supplier)}
             disabled={sending}
@@ -201,6 +215,11 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
             <Text style={[styles.markButtonText, { fontSize: fs(19) }]}>
               {needsMark ? 'Приехал — сфотографировать накладную' : 'Сфотографировать накладную'}
             </Text>
+          </Pressable>
+        )}
+        {needsMark && (
+          <Pressable accessibilityRole="button" accessibilityLabel={`${supplier.name} — отметить без фото`} style={styles.withoutPhotoButton} disabled={sending} onPress={() => void send(supplier, false)}>
+            <Text style={[styles.withoutPhotoText, { fontSize: fs(16) }]}>Отметить без фото</Text>
           </Pressable>
         )}
       </View>
@@ -225,7 +244,7 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
             {shops.map((shop) => {
               const active = shop.id === shopId;
               return (
-                <Pressable key={shop.id} style={[styles.shopChip, active && styles.shopChipActive]} onPress={() => setShopId(shop.id)}>
+                <Pressable accessibilityRole="button" accessibilityState={{ selected: active }} key={shop.id} style={[styles.shopChip, active && styles.shopChipActive]} onPress={() => setShopId(shop.id)}>
                   <Text style={[styles.shopChipText, { fontSize: fs(17) }, active && styles.shopChipTextActive]}>{shop.name}</Text>
                 </Pressable>
               );
@@ -259,7 +278,6 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
 
             {missed.map(({ supplier }) => (
               <View key={`alert-${supplier.id}`} style={styles.alert}>
-                <Text style={[styles.alertIcon, { fontSize: fs(22) }]}>⚠</Text>
                 <View style={styles.alertText}>
                   <Text style={[styles.alertTitle, { fontSize: fs(18) }]}>{supplier.name} не отмечен</Text>
                   <Text style={[styles.alertBody, { fontSize: fs(16) }]}>
@@ -276,24 +294,30 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
 
       <Modal visible={!!cameraTarget} animationType="slide" onRequestClose={() => !sending && setCameraTarget(null)}>
         {cameraTarget && (
-          <View style={styles.cameraScreen}>
+          <SafeAreaView style={styles.cameraScreen}>
             <Text style={[styles.cameraTitle, { fontSize: fs(20) }]}>Накладная · {cameraTarget.name}</Text>
-            <CameraView ref={cameraRef} style={styles.camera} facing="back" />
+            <CameraView
+              ref={cameraRef}
+              style={styles.camera}
+              facing="back"
+              onCameraReady={() => setCameraReady(true)}
+              onMountError={() => { setCameraReady(false); setError('Не удалось запустить камеру. Проверьте доступ к камере и попробуйте снова.'); }}
+            />
             {!!error && <Text style={[styles.cameraError, { fontSize: fs(16) }]}>{error}</Text>}
             <View style={styles.cameraActions}>
-              <Pressable style={[styles.cameraButton, styles.cameraShoot]} disabled={sending} onPress={() => void send(cameraTarget, true)}>
+              <Pressable accessibilityRole="button" style={[styles.cameraButton, styles.cameraShoot]} disabled={sending || !cameraReady} onPress={() => void send(cameraTarget, true)}>
                 <Text style={[styles.cameraButtonText, { fontSize: fs(19) }]}>{sending ? 'Отправляем...' : 'Снять и отправить'}</Text>
               </Pressable>
               {!receipts.some((item) => item.supplierId === cameraTarget.id && item.date === today) && (
-                <Pressable style={[styles.cameraButton, styles.cameraSecondary]} disabled={sending} onPress={() => void send(cameraTarget, false)}>
+                <Pressable accessibilityRole="button" style={[styles.cameraButton, styles.cameraSecondary]} disabled={sending} onPress={() => void send(cameraTarget, false)}>
                   <Text style={[styles.cameraSecondaryText, { fontSize: fs(17) }]}>Отметить без фото</Text>
                 </Pressable>
               )}
-              <Pressable style={[styles.cameraButton, styles.cameraSecondary]} disabled={sending} onPress={() => setCameraTarget(null)}>
+              <Pressable accessibilityRole="button" style={[styles.cameraButton, styles.cameraSecondary]} disabled={sending} onPress={() => setCameraTarget(null)}>
                 <Text style={[styles.cameraSecondaryText, { fontSize: fs(17) }]}>Отмена</Text>
               </Pressable>
             </View>
-          </View>
+          </SafeAreaView>
         )}
       </Modal>
     </View>
@@ -314,7 +338,7 @@ const styles = StyleSheet.create({
   loader: { marginTop: 32 },
   empty: { color: '#6b6a66', fontWeight: '600' },
   card: { backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#e4e2dc', borderRadius: 16, padding: 18, gap: 12 },
-  progressHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
+  progressHead: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
   progressTitle: { color: '#1d1d1b', fontWeight: '800' },
   progressCount: { color: '#6b6a66', fontWeight: '600' },
   progressTrack: { height: 10, borderRadius: 5, backgroundColor: '#eeedf0', overflow: 'hidden' },
@@ -328,12 +352,11 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     padding: 16,
   },
-  alertIcon: { color: '#b42318' },
   alertText: { flex: 1, gap: 2 },
   alertTitle: { color: '#8f1d12', fontWeight: '800' },
   alertBody: { color: '#8f1d12' },
-  cardTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
-  cardTitleWrap: { flex: 1, gap: 2 },
+  cardTop: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 12 },
+  cardTitleWrap: { flex: 1, minWidth: 150, gap: 2 },
   cardTitle: { color: '#1d1d1b', fontWeight: '800' },
   cardWindow: { color: '#6b6a66', fontWeight: '500' },
   pill: { borderRadius: 12, paddingHorizontal: 12, paddingVertical: 5 },
@@ -341,6 +364,8 @@ const styles = StyleSheet.create({
   receiptLine: { fontWeight: '600' },
   markButton: { borderRadius: 12, paddingVertical: 15, paddingHorizontal: 16, alignItems: 'center' },
   markButtonText: { color: '#ffffff', fontWeight: '800', textAlign: 'center' },
+  withoutPhotoButton: { alignSelf: 'flex-start', paddingVertical: 10 },
+  withoutPhotoText: { color: '#6b6a66', fontWeight: '600' },
   pressed: { opacity: 0.8 },
   cameraScreen: { flex: 1, backgroundColor: '#111111', padding: 16, gap: 12 },
   cameraTitle: { color: '#ffffff', fontWeight: '800' },

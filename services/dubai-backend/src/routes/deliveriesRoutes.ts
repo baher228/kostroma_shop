@@ -1,4 +1,5 @@
 import { Express, Request, Response } from 'express';
+import { randomUUID } from 'node:crypto';
 import multer from 'multer';
 import { ZodError } from 'zod';
 import { AuthorizedOpsRequest, requireOpsRole } from '../auth/middleware';
@@ -125,6 +126,7 @@ export const registerDeliveryRoutes = (app: Express) => {
     try {
       const payload = upsertDeliveryReceiptSchema.parse(req.body);
       const isManager = viewerOf(req).role === 'manager';
+      const isArrival = !isManager || payload.mode === 'arrival';
       let receivedAt = payload.receivedAt;
       if (!isManager) {
         const supplier = await getDeliverySupplier(payload.supplierId);
@@ -132,20 +134,22 @@ export const registerDeliveryRoutes = (app: Express) => {
           res.status(403).json({ message: 'Поставщик другого магазина.' });
           return;
         }
+      }
+      if (isArrival) {
         if (payload.date !== moscowTodayKey()) {
           res.status(400).json({ message: 'Отметить приёмку можно только за сегодня.' });
           return;
         }
         receivedAt = new Date().toISOString();
       }
-      let photo: { key: string; contentType: string } | null | undefined = isManager && payload.removePhoto === 'true' ? null : undefined;
+      let photo: { key: string; contentType: string } | null | undefined = !isArrival && payload.removePhoto === 'true' ? null : undefined;
       if (req.file) {
         const extension = PHOTO_EXTENSIONS[req.file.mimetype];
         if (!extension) {
           res.status(400).json({ message: 'Фото накладной должно быть изображением (JPG, PNG, WEBP, HEIC).' });
           return;
         }
-        const key = `deliveries/${payload.supplierId}/${payload.date}/${Date.now()}.${extension}`;
+        const key = `deliveries/${payload.supplierId}/${payload.date}/${randomUUID()}.${extension}`;
         try {
           await uploadObject({ key, body: req.file.buffer, contentType: req.file.mimetype });
         } catch (error) {
@@ -154,15 +158,16 @@ export const registerDeliveryRoutes = (app: Express) => {
         }
         photo = { key, contentType: req.file.mimetype };
       }
-      const { receipt, replacedPhotoKey } = await upsertDeliveryReceipt({
+      const { receipt, replacedPhotoKey, unusedPhotoKey } = await upsertDeliveryReceipt({
         supplierId: payload.supplierId,
         date: payload.date,
         receivedAt: new Date(receivedAt).toISOString(),
-        // Photo attachments and concurrent retries preserve the original arrival time.
-        preserveReceivedAt: !isManager,
+        // Arrival submissions fill missing details atomically, including manager submissions from Android.
+        preserveExisting: isArrival,
         photo,
       });
       await removePhotoQuietly(replacedPhotoKey);
+      await removePhotoQuietly(unusedPhotoKey);
       res.json({ receipt });
     } catch (error) {
       sendError(res, error, 'Не удалось сохранить приёмку.');

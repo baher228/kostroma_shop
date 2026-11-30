@@ -14,6 +14,7 @@ export const deliveriesApi = {
     form.append('supplierId', payload.supplierId);
     form.append('date', payload.date);
     form.append('receivedAt', payload.receivedAt);
+    form.append('mode', 'arrival');
     if (payload.photoUri) {
       form.append('photo', { uri: payload.photoUri, name: 'invoice.jpg', type: 'image/jpeg' } as unknown as Blob);
     }

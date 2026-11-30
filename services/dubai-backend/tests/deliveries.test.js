@@ -49,7 +49,7 @@ test('delivery receipt upsert keeps the stored photo unless a new one or removal
             return { rows: [{ invoice_photo_key: 'deliveries/old.jpg', invoice_photo_content_type: 'image/jpeg' }] };
           }
           if (sql.includes('INSERT INTO delivery_receipts')) {
-            return { rows: [{ supplier_id: params[0], day_date: params[1], received_at: params[2], has_invoice_photo: true }] };
+            return { rows: [{ supplier_id: params[0], day_date: params[1], received_at: params[2], has_invoice_photo: true, invoice_photo_key: params[6] ? 'deliveries/old.jpg' : params[3] ?? 'deliveries/old.jpg' }] };
           }
           throw new Error(`Unexpected SQL: ${sql}`);
         },
@@ -74,9 +74,13 @@ test('delivery receipt upsert keeps the stored photo unless a new one or removal
   assert.equal(calls.at(-1).params[5], false);
   assert.equal(calls.at(-1).params[6], false);
 
-  await upsertDeliveryReceipt({ supplierId: 'dsup_1', date: '2026-11-09', receivedAt: '2026-11-09T05:00:00.000Z', preserveReceivedAt: true });
+  const duplicate = await upsertDeliveryReceipt({ supplierId: 'dsup_1', date: '2026-11-09', receivedAt: '2026-11-09T05:00:00.000Z', preserveExisting: true, photo: { key: 'deliveries/duplicate.jpg', contentType: 'image/jpeg' } });
   assert.equal(calls.at(-1).params[6], true);
   assert.match(calls.at(-1).sql, /received_at = CASE WHEN \$7::boolean THEN delivery_receipts.received_at/);
+  assert.match(calls.at(-1).sql, /invoice_photo_key = CASE WHEN \$6::boolean OR \(\$7::boolean AND delivery_receipts.invoice_photo_key IS NOT NULL\)/);
+  assert.equal(duplicate.replacedPhotoKey, null);
+  assert.equal(duplicate.unusedPhotoKey, 'deliveries/duplicate.jpg');
+  assert.equal(replaced.unusedPhotoKey, null);
 
   delete require.cache[opsDbPath];
 });

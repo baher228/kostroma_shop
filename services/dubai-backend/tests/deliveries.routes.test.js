@@ -65,12 +65,12 @@ test('shop marks use server time and preserve the first arrival when adding a ph
   assert.equal(noPhoto.status, 200);
   const initialInput = write.mock.calls[0].arguments[0];
   assert.ok(new Date(initialInput.receivedAt).getTime() >= before);
-  assert.equal(initialInput.preserveReceivedAt, true);
+  assert.equal(initialInput.preserveExisting, true);
   assert.equal(initialInput.photo, undefined);
   const withPhoto = await fetch(`${base}/api/deliveries/receipts`, { method: 'POST', body: receiptForm(moscowTodayKey(), true) });
   assert.equal(withPhoto.status, 200);
   assert.equal((await withPhoto.json()).receipt.hasInvoicePhoto, true);
-  assert.equal(write.mock.calls[1].arguments[0].preserveReceivedAt, true);
+  assert.equal(write.mock.calls[1].arguments[0].preserveExisting, true);
   assert.equal(write.mock.calls[1].arguments[0].photo.contentType, 'image/jpeg');
   assert.equal(upload.mock.callCount(), 1);
   assert.equal(upload.mock.calls[0].arguments[0].body.toString(), 'invoice');
@@ -92,7 +92,7 @@ test('managers retain timestamp editing and staff can download their shop invoic
   const response = await fetch(`${manager}/api/deliveries/receipts`, { method: 'POST', body: receiptForm('2026-11-01') });
   assert.equal(response.status, 200);
   assert.equal(write.mock.calls[0].arguments[0].receivedAt, '2026-11-01T00:00:00.000Z');
-  assert.equal(write.mock.calls[0].arguments[0].preserveReceivedAt, false);
+  assert.equal(write.mock.calls[0].arguments[0].preserveExisting, false);
   context.mock.method(repository, 'getDeliverySupplier', async () => ({ shopId: 'shop_1' }));
   context.mock.method(repository, 'getDeliveryReceiptPhoto', async () => ({ key: 'invoice', contentType: 'image/jpeg' }));
   context.mock.method(storage, 'downloadObject', async () => ({ body: Buffer.from('invoice'), contentType: 'image/jpeg' }));
@@ -100,4 +100,22 @@ test('managers retain timestamp editing and staff can download their shop invoic
   const photo = await fetch(`${worker}/api/deliveries/receipts/supplier_1/2026-11-01/photo`);
   assert.equal(photo.status, 200);
   assert.equal(await photo.text(), 'invoice');
+});
+
+test('Android manager arrivals preserve saved receipts and discard only an unused duplicate upload', async (context) => {
+  const write = context.mock.method(repository, 'upsertDeliveryReceipt', async (input) => ({
+    receipt: { supplierId: input.supplierId, date: input.date, receivedAt: `${input.date}T04:12:00.000Z`, hasInvoicePhoto: true },
+    replacedPhotoKey: null,
+    unusedPhotoKey: input.photo.key,
+  }));
+  const upload = context.mock.method(storage, 'uploadObject', async () => undefined);
+  const remove = context.mock.method(storage, 'deleteObject', async () => undefined);
+  const manager = await startRoutes(context, 'manager');
+  const form = receiptForm(moscowTodayKey(), true);
+  form.set('mode', 'arrival');
+  const response = await fetch(`${manager}/api/deliveries/receipts`, { method: 'POST', body: form });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).receipt.receivedAt, `${moscowTodayKey()}T04:12:00.000Z`);
+  assert.equal(write.mock.calls[0].arguments[0].preserveExisting, true);
+  assert.deepEqual(remove.mock.calls.map((call) => call.arguments[0]), [upload.mock.calls[0].arguments[0].key]);
 });

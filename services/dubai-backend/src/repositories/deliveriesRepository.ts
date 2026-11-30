@@ -141,26 +141,27 @@ export const upsertDeliveryReceipt = async (input: {
   supplierId: string;
   date: string;
   receivedAt: string;
-  preserveReceivedAt?: boolean;
+  preserveExisting?: boolean;
   photo?: { key: string; contentType: string } | null;
-}): Promise<{ receipt: DeliveryReceipt; replacedPhotoKey: string | null }> => {
+}): Promise<{ receipt: DeliveryReceipt; replacedPhotoKey: string | null; unusedPhotoKey: string | null }> => {
   const previous = await getDeliveryReceiptPhoto(input.supplierId, input.date);
   const keepPhoto = input.photo === undefined;
-  const result = await opsDb.query<ReceiptDbRow>(
+  const result = await opsDb.query<ReceiptDbRow & { invoice_photo_key: string | null }>(
     `
       INSERT INTO delivery_receipts (supplier_id, day_date, received_at, invoice_photo_key, invoice_photo_content_type, updated_at)
       VALUES ($1, $2::date, $3::timestamptz, $4, $5, NOW())
       ON CONFLICT (supplier_id, day_date) DO UPDATE SET
         received_at = CASE WHEN $7::boolean THEN delivery_receipts.received_at ELSE EXCLUDED.received_at END,
-        invoice_photo_key = CASE WHEN $6::boolean THEN delivery_receipts.invoice_photo_key ELSE EXCLUDED.invoice_photo_key END,
-        invoice_photo_content_type = CASE WHEN $6::boolean THEN delivery_receipts.invoice_photo_content_type ELSE EXCLUDED.invoice_photo_content_type END,
+        invoice_photo_key = CASE WHEN $6::boolean OR ($7::boolean AND delivery_receipts.invoice_photo_key IS NOT NULL) THEN delivery_receipts.invoice_photo_key ELSE EXCLUDED.invoice_photo_key END,
+        invoice_photo_content_type = CASE WHEN $6::boolean OR ($7::boolean AND delivery_receipts.invoice_photo_key IS NOT NULL) THEN delivery_receipts.invoice_photo_content_type ELSE EXCLUDED.invoice_photo_content_type END,
         updated_at = NOW()
-      RETURNING ${RECEIPT_COLUMNS};
+      RETURNING ${RECEIPT_COLUMNS}, invoice_photo_key;
     `,
-    [input.supplierId, input.date, input.receivedAt, input.photo?.key ?? null, input.photo?.contentType ?? null, keepPhoto, input.preserveReceivedAt ?? false],
+    [input.supplierId, input.date, input.receivedAt, input.photo?.key ?? null, input.photo?.contentType ?? null, keepPhoto, input.preserveExisting ?? false],
   );
-  const replacedPhotoKey = !keepPhoto && previous && previous.key !== input.photo?.key ? previous.key : null;
-  return { receipt: toReceipt(result.rows[0]), replacedPhotoKey };
+  const replacedPhotoKey = !input.preserveExisting && !keepPhoto && previous && previous.key !== input.photo?.key ? previous.key : null;
+  const unusedPhotoKey = input.photo && input.photo.key !== result.rows[0].invoice_photo_key ? input.photo.key : null;
+  return { receipt: toReceipt(result.rows[0]), replacedPhotoKey, unusedPhotoKey };
 };
 
 export const deleteDeliveryReceipt = async (

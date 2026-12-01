@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   countDeliveryStatuses,
   deliveryStatus,
+  deliveryWindowLabel,
   formatClockMinutes,
   isDeliveryDay,
   moscowDateKey,
@@ -54,4 +55,12 @@ test('unscheduled deliveries can be received after the placeholder window and ne
   assert.equal(deliveryStatus(unscheduled, date, null, now), 'unscheduled');
   assert.equal(deliveryStatus(unscheduled, date, { receivedAt: now.toISOString(), hasInvoicePhoto: true }, now), 'received');
   assert.equal(deliveryStatus(unscheduled, date, { receivedAt: now.toISOString(), hasInvoicePhoto: false }, now), 'no_photo');
+});
+
+test('window labels show deadlines and a schedule that starts later', () => {
+  assert.equal(deliveryWindowLabel(schedule, '2026-12-02'), '7:00–8:00');
+  const deadline = { windowStartMinutes: 0, windowEndMinutes: 10 * 60, weekdays: [0, 1, 2, 3, 4, 5, 6], scheduleStartsOn: '2026-12-02' };
+  assert.equal(deliveryWindowLabel(deadline, '2026-12-01'), 'до 10:00, с 02.12');
+  assert.equal(deliveryWindowLabel(deadline, '2026-12-02'), 'до 10:00');
+  assert.equal(deliveryWindowLabel({ ...deadline, weekdays: [] }, '2026-12-02'), null);
 });

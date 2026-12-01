@@ -7,6 +7,7 @@ import { useMinuteClock } from '../hooks/useMinuteClock';
 import { DeliveryReceipt, DeliverySupplier, Session, Shop } from '../types/models';
 import {
   deliveryStatus,
+  deliveryWindowLabel,
   formatClockMinutes,
   hasDeliverySchedule,
   isDeliveryDay,
@@ -30,8 +31,11 @@ const headerDate = (dateKey: string) => {
 
 const clockOf = (iso: string) => formatClockMinutes(moscowMinutes(new Date(iso)));
 
-const windowText = (supplier: DeliverySupplier) =>
-  `Окно ${formatClockMinutes(supplier.windowStartMinutes)}–${formatClockMinutes(supplier.windowEndMinutes)}`;
+const windowText = (supplier: DeliverySupplier, dateKey: string) => {
+  const label = deliveryWindowLabel(supplier, dateKey);
+  if (!label) return 'Без расписания';
+  return supplier.windowStartMinutes === 0 ? `Д${label.slice(1)}` : `Окно ${label}`;
+};
 
 const cardState = (status: DeliveryStatus, supplier: DeliverySupplier, nowMinutes: number): CardState => {
   if (status === 'on_time' || status === 'received') return 'accepted';
@@ -203,7 +207,7 @@ export const DeliveriesPanel = ({ session, shops, fontScale }: DeliveriesPanelPr
         <View style={styles.cardTop}>
           <View style={styles.cardTitleWrap}>
             <Text style={[styles.cardTitle, { fontSize: fs(21) }]}>{supplier.name}</Text>
-            <Text style={[styles.cardWindow, { fontSize: fs(17) }]}>{scheduled ? windowText(supplier) : 'Без расписания'}</Text>
+            <Text style={[styles.cardWindow, { fontSize: fs(17) }]}>{windowText(supplier, today)}</Text>
           </View>
           {(scheduled || receipt) && (
             <View style={[styles.pill, { backgroundColor: colors.pill }]}>

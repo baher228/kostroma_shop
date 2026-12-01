@@ -11,6 +11,7 @@ import {
   deliveryAcceptedCount,
   deliveryProblemCount,
   deliveryStatus,
+  deliveryWindowLabel,
   formatClockMinutes,
   hasDeliverySchedule,
   isDeliveryDay,
@@ -212,9 +213,7 @@ export const DeliveriesPanel = ({ session }: { session: Session }) => {
                   >
                     <span className="delivery-card-top">
                       <strong>{card.supplier.name}</strong>
-                      {hasDeliverySchedule(card.supplier, today) && (
-                        <span>{formatClockMinutes(card.supplier.windowStartMinutes)}–{formatClockMinutes(card.supplier.windowEndMinutes)}</span>
-                      )}
+                      {deliveryWindowLabel(card.supplier, today) && <span>{deliveryWindowLabel(card.supplier, today)}</span>}
                     </span>
                     <span className="delivery-card-bottom">
                       <span className={`delivery-status status-${card.status}`}>{STATUS_LABELS[card.status]}</span>
@@ -356,9 +355,7 @@ const ReceiptModal = ({
     }
   };
 
-  const windowLabel = hasDeliverySchedule(supplier, date)
-    ? `${formatClockMinutes(supplier.windowStartMinutes)}–${formatClockMinutes(supplier.windowEndMinutes)}`
-    : 'Без расписания';
+  const windowLabel = deliveryWindowLabel(supplier, date) ?? 'Без расписания';
 
   return (
     <Modal title={`${supplier.name} · ${windowLabel}`} onClose={onClose}>

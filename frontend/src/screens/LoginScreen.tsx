@@ -1,5 +1,6 @@
-﻿import { ActivityIndicator, Platform, Pressable, SafeAreaView, StatusBar as NativeStatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
+﻿import { ActivityIndicator, Platform, Pressable, SafeAreaView, ScrollView, StatusBar as NativeStatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useState } from 'react';
+import { TabletApkDownloadLink } from '../components/TabletApkDownloadLink';
 import { useAppUpdate } from '../hooks/useAppUpdate';
 import { useBlockAutoAppUpdate } from '../hooks/useAutoAppUpdate';
 
@@ -37,54 +38,59 @@ export const LoginScreen = ({ onSubmit }: LoginScreenProps) => {
 
   return (
     <SafeAreaView style={styles.screen}>
-      <View style={styles.card}>
-        <Text style={styles.title}>Вход</Text>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={styles.card}>
+          <Text style={styles.title}>Вход</Text>
 
-        <TextInput
-          value={username}
-          onChangeText={setUsername}
-          autoCapitalize="none"
-          style={styles.input}
-          placeholder="Логин"
-          placeholderTextColor="#76877c"
-          accessibilityLabel="Логин"
-        />
-        <View style={styles.passwordField}>
           <TextInput
-            value={password}
-            onChangeText={setPassword}
-            secureTextEntry={!passwordVisible}
-            style={[styles.input, styles.passwordInput]}
-            placeholder="Пароль"
+            value={username}
+            onChangeText={setUsername}
+            autoCapitalize="none"
+            style={styles.input}
+            placeholder="Логин"
             placeholderTextColor="#76877c"
-            accessibilityLabel="Пароль"
+            accessibilityLabel="Логин"
           />
-          <Pressable
-            style={styles.passwordVisibilityButton}
-            onPress={() => setPasswordVisible((visible) => !visible)}
-            accessibilityRole="button"
-            accessibilityLabel={passwordVisible ? 'Скрыть пароль' : 'Показать пароль'}
-            accessibilityState={{ selected: passwordVisible }}
-          >
-            <Text style={styles.passwordVisibilityIcon}>👁</Text>
+          <View style={styles.passwordField}>
+            <TextInput
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry={!passwordVisible}
+              style={[styles.input, styles.passwordInput]}
+              placeholder="Пароль"
+              placeholderTextColor="#76877c"
+              accessibilityLabel="Пароль"
+            />
+            <Pressable
+              style={styles.passwordVisibilityButton}
+              onPress={() => setPasswordVisible((visible) => !visible)}
+              accessibilityRole="button"
+              accessibilityLabel={passwordVisible ? 'Скрыть пароль' : 'Показать пароль'}
+              accessibilityState={{ selected: passwordVisible }}
+            >
+              <Text style={styles.passwordVisibilityIcon}>👁</Text>
+            </Pressable>
+          </View>
+
+          {!!error && <Text style={styles.error}>{error}</Text>}
+
+          <Pressable style={[styles.button, submitting && styles.buttonDisabled]} onPress={handleSubmit} disabled={submitting}>
+            {submitting ? <ActivityIndicator color="#ffffff" /> : <Text style={styles.buttonText}>Войти</Text>}
           </Pressable>
+
+          <Pressable
+            style={[styles.updateButton, checkingUpdate && styles.buttonDisabled]}
+            onPress={() => void checkForAppUpdate()}
+            disabled={checkingUpdate}
+          >
+            <Text style={styles.updateButtonText}>{checkingUpdate ? 'Проверка...' : 'Обновить'}</Text>
+          </Pressable>
+          <TabletApkDownloadLink style={styles.downloadLink} />
         </View>
-
-        {!!error && <Text style={styles.error}>{error}</Text>}
-
-        <Pressable style={[styles.button, submitting && styles.buttonDisabled]} onPress={handleSubmit} disabled={submitting}>
-          {submitting ? <ActivityIndicator color="#ffffff" /> : <Text style={styles.buttonText}>Войти</Text>}
-        </Pressable>
-
-        <Pressable
-          style={[styles.updateButton, checkingUpdate && styles.buttonDisabled]}
-          onPress={() => void checkForAppUpdate()}
-          disabled={checkingUpdate}
-        >
-          <Text style={styles.updateButtonText}>{checkingUpdate ? 'Проверка...' : 'Обновить'}</Text>
-        </Pressable>
-
-      </View>
+      </ScrollView>
     </SafeAreaView>
   );
 };
@@ -93,6 +99,9 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: '#edf4ef',
+  },
+  content: {
+    flexGrow: 1,
     padding: 18,
     paddingTop: topInset + 18,
     justifyContent: 'center',
@@ -168,5 +177,8 @@ const styles = StyleSheet.create({
     color: '#2f6f4f',
     fontSize: 16,
     fontWeight: '800',
+  },
+  downloadLink: {
+    alignItems: 'center',
   },
 });

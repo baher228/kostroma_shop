@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createRequire } from 'node:module';
 import { createTaskPushRegistration } from '../frontend/src/hooks/taskPushRegistration.ts';
 import { confirmedDeadlineReminders } from '../frontend/src/hooks/taskDeadlineReminderState.ts';
 import { createTaskChimeGate } from '../frontend/src/hooks/taskNotificationSound.ts';
+
+const require = createRequire(import.meta.url);
+const configureApp = require('../app.config.js');
+const baseConfig = require('../app.json').expo;
+const buildProfiles = require('../eas.json').build;
 
 const deferred = () => {
   let resolve;
@@ -107,4 +113,31 @@ test('foreground chime works without system sound and rings once across polling 
   foreground = true;
   announce(['background-task']);
   assert.equal(chimes, 3);
+});
+
+test('preview/production Firebase package matches while local-apk omits incompatible Firebase', () => {
+  const previous = { ...process.env };
+  try {
+    const firebasePackages = require('../google-services.json').client
+      .map(client => client.client_info.android_client_info.package_name);
+    for (const profile of ['preview', 'production', 'local-apk']) {
+      process.env = { ...previous, EXPO_LOCAL_APK: '0', ...buildProfiles[profile].env };
+      const config = configureApp({ config: baseConfig });
+      if (profile === 'local-apk') {
+        assert.equal(config.android.package, 'com.gringobochka.analitika.local');
+        assert.equal(config.android.googleServicesFile, undefined);
+        assert.equal(config.updates.enabled, false);
+      } else {
+        assert.ok(firebasePackages.includes(config.android.package));
+        assert.equal(config.android.googleServicesFile, './google-services.json');
+      }
+      assert.ok(config.android.permissions.includes('POST_NOTIFICATIONS'));
+      assert.ok(config.android.permissions.includes('SCHEDULE_EXACT_ALARM'));
+      assert.ok(config.android.permissions.includes('USE_EXACT_ALARM'));
+    }
+    assert.equal(baseConfig.android.package, 'com.gringobochka.analitika');
+    assert.equal(baseConfig.android.googleServicesFile, './google-services.json');
+  } finally {
+    process.env = previous;
+  }
 });

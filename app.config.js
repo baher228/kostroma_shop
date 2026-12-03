@@ -9,6 +9,7 @@ module.exports = ({ config }) => {
     nextConfig.name = 'Analitika Tablet Local';
     nextConfig.slug = process.env.EXPO_LOCAL_APK_SLUG || nextConfig.slug;
     nextConfig.android.package = 'com.gringobochka.analitika.local';
+    delete nextConfig.android.googleServicesFile;
     nextConfig.android.versionCode = Number(process.env.EXPO_LOCAL_APK_VERSION_CODE || 2);
     if (process.env.EXPO_LOCAL_APK_PROJECT_ID) {
       nextConfig.extra = nextConfig.extra || {};

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createTaskPushRegistration } from '../frontend/src/hooks/taskPushRegistration.ts';
 import { confirmedDeadlineReminders } from '../frontend/src/hooks/taskDeadlineReminderState.ts';
+import { createTaskChimeGate } from '../frontend/src/hooks/taskNotificationSound.ts';
 
 const deferred = () => {
   let resolve;
@@ -89,4 +90,21 @@ test('only confirmed alarms suppress pushes, including fired alarms across resta
     planned, ['scheduled'], ['fired', 'changed-deadline', 'completed-task', 'cancelled-in-system'], 100,
   );
   assert.deepEqual(confirmed, ['fired', 'scheduled']);
+});
+
+test('foreground chime works without system sound and rings once across polling and push delivery', () => {
+  let foreground = true;
+  let chimes = 0;
+  const announce = createTaskChimeGate(() => foreground, () => { chimes++; });
+  announce(['poll-first']);
+  announce(['poll-first']);
+  announce(['push-first']);
+  announce(['poll-first', 'push-first']);
+  assert.equal(chimes, 2);
+  foreground = false;
+  announce(['background-task']);
+  assert.equal(chimes, 2);
+  foreground = true;
+  announce(['background-task']);
+  assert.equal(chimes, 3);
 });

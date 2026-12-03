@@ -3,13 +3,14 @@ import Constants from 'expo-constants';
 import { AudioPlayer, createAudioPlayer } from 'expo-audio';
 import * as Notifications from 'expo-notifications';
 import { requireOptionalNativeModule } from 'expo-modules-core';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform, Vibration } from 'react-native';
 import { notificationsApi } from '../api/notifications';
 import { tasksApi } from '../api/tasks';
 import { Session, Task } from '../types/models';
 import { createTaskPushRegistration } from './taskPushRegistration';
 import { confirmedDeadlineReminders } from './taskDeadlineReminderState';
+import { createTaskChimeGate } from './taskNotificationSound';
 
 const TASK_NOTIFICATION_TYPES = new Set(['task_assigned', 'task_deadline']);
 const DEADLINE_NOTIFICATION_TYPE = 'task_deadline';
@@ -235,10 +236,12 @@ const createAndroidChannels = async () => {
 
 if (Platform.OS !== 'web') {
   Notifications.setNotificationHandler({
-    handleNotification: async () => ({
+    handleNotification: async (notification) => ({
       shouldShowBanner: true,
       shouldShowList: true,
-      shouldPlaySound: true,
+      // Foreground new tasks use the app chime, even if Android's channel is muted.
+      shouldPlaySound: notification.request.content.data?.type !== 'task_assigned'
+        || AppState.currentState !== 'active',
       shouldSetBadge: false,
     }),
   });
@@ -269,6 +272,10 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
   const storageKey = unreadStorageKey(session.user.id);
   const viewedKey = viewedStorageKey(session.user.id);
   const isTaskAssignee = session.user.role === 'store_tablet';
+  const announceForegroundTasks = useMemo(
+    () => createTaskChimeGate(() => AppState.currentState === 'active', playNewTaskChime),
+    [session.user.id],
+  );
 
   const markUnreadTasks = useCallback(() => {
     unreadVersionRef.current += 1;
@@ -407,7 +414,7 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
         const newTasks = await announceNewTasks(tasks, session.user.id, canNotify && !pushReady);
         if (!active || newTasks.length === 0) return;
         markUnreadTasks();
-        if (!pushReady && AppState.currentState === 'active') playNewTaskChime();
+        announceForegroundTasks(newTasks.map((task) => task.id));
       } catch (error) {
         console.warn('Failed to schedule task notifications', error);
       } finally {
@@ -425,7 +432,7 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
       clearInterval(interval);
       appStateSubscription.remove();
     };
-  }, [isTaskAssignee, markUnreadTasks, session.token, session.user.id]);
+  }, [announceForegroundTasks, isTaskAssignee, markUnreadTasks, session.token, session.user.id]);
 
   useEffect(() => {
     if (!isTaskAssignee || Platform.OS === 'web') return;
@@ -434,6 +441,10 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
       if (!isTaskNotification(notification)) return;
       markUnreadTasks();
       if (isDeadlineNotification(notification)) Vibration.vibrate(DEADLINE_VIBRATION_PATTERN);
+      if (notificationType(notification) === 'task_assigned') {
+        const taskId = notification.request.content.data?.taskId;
+        if (typeof taskId === 'string') announceForegroundTasks([taskId]);
+      }
     });
     const responseSubscription = Notifications.addNotificationResponseReceivedListener((response) => {
       if (!isTaskNotification(response.notification)) return;
@@ -452,7 +463,7 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
       receivedSubscription.remove();
       responseSubscription.remove();
     };
-  }, [isTaskAssignee, markUnreadTasks, onOpenTasks]);
+  }, [announceForegroundTasks, isTaskAssignee, markUnreadTasks, onOpenTasks]);
 
   const unregisterPushToken = useCallback(async () => {
     if (!isTaskAssignee) return;

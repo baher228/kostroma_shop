@@ -10,7 +10,7 @@ import { tasksApi } from '../api/tasks';
 import { Session, Task } from '../types/models';
 import { createTaskPushRegistration } from './taskPushRegistration';
 import { confirmedDeadlineReminders } from './taskDeadlineReminderState';
-import { createTaskChimeGate } from './taskNotificationSound';
+import { createTaskChimeGate, taskIdsForPollChime } from './taskNotificationSound';
 
 const TASK_NOTIFICATION_TYPES = new Set(['task_assigned', 'task_deadline']);
 const DEADLINE_NOTIFICATION_TYPE = 'task_deadline';
@@ -259,6 +259,11 @@ const isTaskNotification = (notification: Notifications.Notification) =>
 const isDeadlineNotification = (notification: Notifications.Notification) =>
   notificationType(notification) === DEADLINE_NOTIFICATION_TYPE;
 
+const assignmentTaskIds = (notification: Notifications.Notification) => {
+  const taskId = notification.request.content.data?.taskId;
+  return notificationType(notification) === 'task_assigned' && typeof taskId === 'string' ? [taskId] : [];
+};
+
 export const useTaskNotifications = (session: Session, onOpenTasks: () => void) => {
   const [hasUnreadTasks, setHasUnreadTasks] = useState(false);
   const [taskNotificationVersion, setTaskNotificationVersion] = useState(0);
@@ -272,10 +277,19 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
   const storageKey = unreadStorageKey(session.user.id);
   const viewedKey = viewedStorageKey(session.user.id);
   const isTaskAssignee = session.user.role === 'store_tablet';
-  const announceForegroundTasks = useMemo(
+  const foregroundSinceRef = useRef(Date.now());
+  const taskChime = useMemo(
     () => createTaskChimeGate(() => AppState.currentState === 'active', playNewTaskChime),
     [session.user.id],
   );
+  const receiveTaskAssignment = useCallback((notification: Notifications.Notification) => {
+    const taskIds = assignmentTaskIds(notification);
+    if (AppState.currentState !== 'active') {
+      taskChime.recordDelivered(taskIds);
+    } else {
+      taskChime.announce(taskIds);
+    }
+  }, [taskChime]);
 
   const markUnreadTasks = useCallback(() => {
     unreadVersionRef.current += 1;
@@ -414,7 +428,8 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
         const newTasks = await announceNewTasks(tasks, session.user.id, canNotify && !pushReady);
         if (!active || newTasks.length === 0) return;
         markUnreadTasks();
-        announceForegroundTasks(newTasks.map((task) => task.id));
+        // Android can show a background push without notifying JavaScript.
+        taskChime.announce(taskIdsForPollChime(newTasks, canNotify && pushReady, foregroundSinceRef.current));
       } catch (error) {
         console.warn('Failed to schedule task notifications', error);
       } finally {
@@ -425,14 +440,17 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
     void refreshReminders();
     const interval = setInterval(() => void refreshReminders(), LOCAL_REMINDER_REFRESH_MS);
     const appStateSubscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void refreshReminders();
+      if (state === 'active') {
+        foregroundSinceRef.current = Date.now();
+        void refreshReminders();
+      }
     });
     return () => {
       active = false;
       clearInterval(interval);
       appStateSubscription.remove();
     };
-  }, [announceForegroundTasks, isTaskAssignee, markUnreadTasks, session.token, session.user.id]);
+  }, [taskChime, isTaskAssignee, markUnreadTasks, session.token, session.user.id]);
 
   useEffect(() => {
     if (!isTaskAssignee || Platform.OS === 'web') return;
@@ -441,19 +459,18 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
       if (!isTaskNotification(notification)) return;
       markUnreadTasks();
       if (isDeadlineNotification(notification)) Vibration.vibrate(DEADLINE_VIBRATION_PATTERN);
-      if (notificationType(notification) === 'task_assigned') {
-        const taskId = notification.request.content.data?.taskId;
-        if (typeof taskId === 'string') announceForegroundTasks([taskId]);
-      }
+      receiveTaskAssignment(notification);
     });
     const responseSubscription = Notifications.addNotificationResponseReceivedListener((response) => {
       if (!isTaskNotification(response.notification)) return;
+      taskChime.recordDelivered(assignmentTaskIds(response.notification));
       markUnreadTasks();
       onOpenTasks();
     });
 
     void Notifications.getLastNotificationResponseAsync().then((response) => {
       if (!response || !isTaskNotification(response.notification)) return;
+      taskChime.recordDelivered(assignmentTaskIds(response.notification));
       markUnreadTasks();
       onOpenTasks();
       void Notifications.clearLastNotificationResponseAsync();
@@ -463,7 +480,7 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
       receivedSubscription.remove();
       responseSubscription.remove();
     };
-  }, [announceForegroundTasks, isTaskAssignee, markUnreadTasks, onOpenTasks]);
+  }, [taskChime, receiveTaskAssignment, isTaskAssignee, markUnreadTasks, onOpenTasks]);
 
   const unregisterPushToken = useCallback(async () => {
     if (!isTaskAssignee) return;

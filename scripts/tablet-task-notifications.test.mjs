@@ -3,7 +3,7 @@ import test from 'node:test';
 import { createRequire } from 'node:module';
 import { createTaskPushRegistration } from '../frontend/src/hooks/taskPushRegistration.ts';
 import { confirmedDeadlineReminders } from '../frontend/src/hooks/taskDeadlineReminderState.ts';
-import { createTaskChimeGate } from '../frontend/src/hooks/taskNotificationSound.ts';
+import { createTaskChimeGate, taskIdsForPollChime } from '../frontend/src/hooks/taskNotificationSound.ts';
 
 const require = createRequire(import.meta.url);
 const configureApp = require('../app.config.js');
@@ -110,7 +110,7 @@ test('only confirmed alarms suppress pushes, including fired alarms across resta
 test('foreground chime works without system sound and rings once across polling and push delivery', () => {
   let foreground = true;
   let chimes = 0;
-  const announce = createTaskChimeGate(() => foreground, () => { chimes++; });
+  const { announce } = createTaskChimeGate(() => foreground, () => { chimes++; });
   announce(['poll-first']);
   announce(['poll-first']);
   announce(['push-first']);
@@ -122,6 +122,26 @@ test('foreground chime works without system sound and rings once across polling 
   foreground = true;
   announce(['background-task']);
   assert.equal(chimes, 3);
+});
+
+test('wake-up polling does not re-chime background assignments when Android handles push', () => {
+  let foreground = false;
+  let chimes = 0;
+  const { announce, recordDelivered } = createTaskChimeGate(() => foreground, () => { chimes++; });
+  recordDelivered(['delivered-asleep']);
+  foreground = true;
+  const openedAt = Date.parse('2026-12-03T16:00:00Z');
+  const asleep = { id: 'presented-by-android', createdAt: '2026-12-03T15:59:00Z' };
+  const awake = { id: 'new-foreground-task', createdAt: '2026-12-03T16:01:00Z' };
+  announce(taskIdsForPollChime([asleep], true, openedAt));
+  announce(['delivered-asleep']);
+  assert.equal(chimes, 0);
+  announce(taskIdsForPollChime([asleep, awake], true, openedAt));
+  assert.equal(chimes, 1);
+  announce([awake.id]);
+  assert.equal(chimes, 1);
+  announce(taskIdsForPollChime([asleep], false, openedAt));
+  assert.equal(chimes, 2);
 });
 
 test('preview/production Firebase package matches while local-apk omits incompatible Firebase', () => {

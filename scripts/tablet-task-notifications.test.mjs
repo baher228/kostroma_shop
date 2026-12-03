@@ -54,19 +54,28 @@ test('logout waits for an in-flight save, then deletes the token and blocks late
   assert.deepEqual(calls, ['save', 'delete']);
 });
 
-test('logout during token acquisition does not register the late token', async () => {
+test('logout removes known tokens without waiting for a stalled Expo lookup', { timeout: 1000 }, async () => {
   const acquired = deferred();
   const fetching = deferred();
+  const saved = [];
+  const removed = [];
   const registration = createTaskPushRegistration({
-    getExpoToken: async () => { fetching.resolve(); return acquired.promise; },
-    save: async () => assert.fail('must not register after logout'),
-    remove: async () => assert.fail('no token was saved'),
+    getExpoToken: async (nativeToken) => {
+      if (!nativeToken) return 'ExpoPushToken[first]';
+      fetching.resolve();
+      return acquired.promise;
+    },
+    save: async (token) => { saved.push(token); },
+    remove: async (token) => { removed.push(token); },
   });
-  const registering = registration.register();
+  await registration.register();
+  const registering = registration.register({ type: 'android', data: 'rotated' });
   await fetching.promise;
-  const unregistering = registration.unregister();
+  await registration.unregister();
+  assert.deepEqual(removed, ['ExpoPushToken[first]']);
   acquired.resolve('ExpoPushToken[late]');
-  await Promise.all([registering, unregistering]);
+  await registering;
+  assert.deepEqual(saved, ['ExpoPushToken[first]']);
 });
 
 test('failed registration can retry and an ambiguously saved token is still removed on logout', async () => {

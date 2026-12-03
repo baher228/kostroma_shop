@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useBlockAutoAppUpdate } from '../../hooks/useAutoAppUpdate';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Session } from '../../types/models';
+import { TabletApkDownloadLink } from '../TabletApkDownloadLink';
 import { AppIcon } from './AppIcon';
 import { HomeSectionGroup, moveSection } from './sections';
 import { HomeFontSize, homeTheme as t, initialsOf } from './theme';
@@ -81,6 +82,7 @@ export const MorePanel = ({
             <Text style={[styles.outlineButtonText, { fontSize: fs(17) }]}>{checkingUpdate ? 'Проверка...' : 'Проверить'}</Text>
           </Pressable>
         </View>
+        <TabletApkDownloadLink fontSize={fs(18)} style={styles.downloadRow} />
         <Pressable style={[styles.row, styles.rowDivider]} onPress={() => setOrderOpen(true)}>
           <Text style={[styles.rowLabel, styles.flex, { fontSize: fs(18) }]}>Порядок разделов на главной</Text>
           <AppIcon name="chevronRight" size={20} color={t.muted} />
@@ -100,7 +102,7 @@ export const MorePanel = ({
       </Pressable>
 
       <Text style={[styles.footnote, { fontSize: fs(15) }]}>
-        Когда выйдет новая версия, на главной появится баннер «Доступно обновление» — отдельная кнопка больше не нужна.
+        Обычные обновления устанавливаются автоматически. APK нужен, если требуется обновить само приложение Android.
       </Text>
 
       <Modal visible={orderOpen} transparent animationType="fade" onRequestClose={() => setOrderOpen(false)}>
@@ -184,6 +186,7 @@ const styles = StyleSheet.create({
   muted: { color: t.muted, marginTop: 2 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 16 },
   rowDivider: { borderTopWidth: 1, borderTopColor: t.border },
+  downloadRow: { borderTopWidth: 1, borderTopColor: t.border, paddingHorizontal: 16, paddingVertical: 16 },
   rowLabel: { color: t.text, fontWeight: '500' },
   outlineButton: { borderWidth: 1, borderColor: '#d6d3cc', borderRadius: 12, paddingHorizontal: 16, paddingVertical: 10, backgroundColor: t.card },
   outlineButtonText: { color: t.text, fontWeight: '600' },

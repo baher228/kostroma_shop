@@ -231,6 +231,12 @@ EAS Update is enabled in both apps through `expo-updates`, `runtimeVersion.polic
 - The tablet checks for updates on return to the foreground and every five minutes while open. Once an update is downloaded, it restarts after five minutes without interaction, deferring while a protected editor, unsent draft, save, or active audio recording is open.
 - Native/runtime changes still require a new EAS build; JS/asset-only changes can ship through `Update Expo app`.
 
+### Task notifications
+
+- The tablet APK includes Firebase (`google-services.json`, project `analitika-pp`), so the server's «Новая задача» Expo push reaches tablets that are asleep or in the background. Expo needs the project's FCM V1 service account key under **Credentials → Android** to deliver them.
+- Deadline reminders use local alarms (including offline). The tablet reports the IDs of alarms actually scheduled; the server skips only those exact task/deadline reminders. Tasks assigned or rescheduled while the tablet sleeps still receive server pushes.
+- APKs without Firebase (including `local-apk`, whose distinct package omits the production Firebase config) cannot get a push token and fall back to announcing new tasks while the app is open.
+
 ## Audio QC: sherpa-onnx VAD
 
 The tablet app supports two Audio QC modes:

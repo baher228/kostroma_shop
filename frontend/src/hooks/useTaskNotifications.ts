@@ -3,11 +3,14 @@ import Constants from 'expo-constants';
 import { AudioPlayer, createAudioPlayer } from 'expo-audio';
 import * as Notifications from 'expo-notifications';
 import { requireOptionalNativeModule } from 'expo-modules-core';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform, Vibration } from 'react-native';
 import { notificationsApi } from '../api/notifications';
 import { tasksApi } from '../api/tasks';
 import { Session, Task } from '../types/models';
+import { createTaskPushRegistration } from './taskPushRegistration';
+import { confirmedDeadlineReminders } from './taskDeadlineReminderState';
+import { createTaskChimeGate, taskIdsForPollChime } from './taskNotificationSound';
 
 const TASK_NOTIFICATION_TYPES = new Set(['task_assigned', 'task_deadline']);
 const DEADLINE_NOTIFICATION_TYPE = 'task_deadline';
@@ -24,7 +27,7 @@ const nativeApplication =
 const hasDeadlineAlarmSound = Number(nativeApplication?.nativeBuildVersion ?? 0) >= DEADLINE_ALARM_MIN_BUILD;
 const deadlineChannelId = hasDeadlineAlarmSound ? DEADLINE_ALARM_CHANNEL_ID : 'task-deadlines';
 
-// The APKs have no FCM config, so remote pushes never arrive; deadline reminders are scheduled on the device.
+// Report only alarms actually scheduled on this device; the server sends pushes for the rest.
 const LOCAL_REMINDER_PREFIX = 'local-deadline:';
 const LOCAL_REMINDER_REFRESH_MS = 30_000;
 const LOCAL_NEW_TASK_PREFIX = 'local-new-task:';
@@ -65,8 +68,21 @@ const listLocalReminderIds = async () =>
     .map((request) => request.identifier)
     .filter((identifier) => identifier.startsWith(LOCAL_REMINDER_PREFIX));
 
-const syncLocalDeadlineReminders = async (tasks: Task[]) => {
+const reminderStorageKey = (userId: string) => `scheduled_task_reminders:${userId}`;
+
+const readConfirmedReminders = async (userId: string): Promise<string[]> => {
+  const stored = await AsyncStorage.getItem(reminderStorageKey(userId));
+  try {
+    const ids: unknown = JSON.parse(stored ?? '[]');
+    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+};
+
+const syncLocalDeadlineReminders = async (tasks: Task[], userId: string) => {
   const planned = plannedDeadlineReminders(tasks);
+  const previous = await readConfirmedReminders(userId);
   const plannedIds = new Set(planned.map((reminder) => reminder.id));
   const scheduledIds = new Set(await listLocalReminderIds());
   // Android may deliver an alarm after its time, so only cancel reminders whose task or deadline changed.
@@ -91,8 +107,15 @@ const syncLocalDeadlineReminders = async (tasks: Task[]) => {
         date: reminder.at,
         channelId: deadlineChannelId,
       },
+    }).then(() => {
+      scheduledIds.add(reminder.id);
+    }).catch((error) => {
+      console.warn('Failed to schedule a local task reminder', error);
     });
   }
+  const confirmed = confirmedDeadlineReminders(planned, [...scheduledIds], previous, now);
+  await AsyncStorage.setItem(reminderStorageKey(userId), JSON.stringify(confirmed));
+  return confirmed;
 };
 
 export const newTasksToAnnounce = (tasks: Task[], knownTaskIds: Set<string>, userId: string) =>
@@ -127,7 +150,7 @@ const playNewTaskChime = () => {
   }
 };
 
-// Without FCM the server's «Новая задача» push never arrives, so the tablet announces new tasks itself.
+// APKs without FCM never receive the server's «Новая задача» push, so the tablet announces new tasks itself.
 const announceNewTasks = async (tasks: Task[], userId: string, canNotify: boolean) => {
   const storageKey = knownTasksStorageKey(userId);
   const knownTaskIds = await readKnownTaskIds(storageKey);
@@ -213,10 +236,12 @@ const createAndroidChannels = async () => {
 
 if (Platform.OS !== 'web') {
   Notifications.setNotificationHandler({
-    handleNotification: async () => ({
+    handleNotification: async (notification) => ({
       shouldShowBanner: true,
       shouldShowList: true,
-      shouldPlaySound: true,
+      // Foreground new tasks use the app chime, even if Android's channel is muted.
+      shouldPlaySound: notification.request.content.data?.type !== 'task_assigned'
+        || AppState.currentState !== 'active',
       shouldSetBadge: false,
     }),
   });
@@ -234,15 +259,37 @@ const isTaskNotification = (notification: Notifications.Notification) =>
 const isDeadlineNotification = (notification: Notifications.Notification) =>
   notificationType(notification) === DEADLINE_NOTIFICATION_TYPE;
 
+const assignmentTaskIds = (notification: Notifications.Notification) => {
+  const taskId = notification.request.content.data?.taskId;
+  return notificationType(notification) === 'task_assigned' && typeof taskId === 'string' ? [taskId] : [];
+};
+
 export const useTaskNotifications = (session: Session, onOpenTasks: () => void) => {
   const [hasUnreadTasks, setHasUnreadTasks] = useState(false);
   const [taskNotificationVersion, setTaskNotificationVersion] = useState(0);
-  const pushTokenRef = useRef<string | null>(null);
+  const pushRegistrationRef = useRef<ReturnType<typeof createTaskPushRegistration> | null>(null);
+  const scheduledRemindersRef = useRef<string[] | null>(null);
+  const registeredRemindersRef = useRef<string | null>(null);
+  // Once the server can reach this tablet by push, its «Новая задача» push replaces the local announcement.
+  const pushReadyRef = useRef(false);
   const unreadVersionRef = useRef(0);
   const viewedVersionRef = useRef(0);
   const storageKey = unreadStorageKey(session.user.id);
   const viewedKey = viewedStorageKey(session.user.id);
   const isTaskAssignee = session.user.role === 'store_tablet';
+  const foregroundSinceRef = useRef(Date.now());
+  const taskChime = useMemo(
+    () => createTaskChimeGate(() => AppState.currentState === 'active', playNewTaskChime),
+    [session.user.id],
+  );
+  const receiveTaskAssignment = useCallback((notification: Notifications.Notification) => {
+    const taskIds = assignmentTaskIds(notification);
+    if (AppState.currentState !== 'active') {
+      taskChime.recordDelivered(taskIds);
+    } else {
+      taskChime.announce(taskIds);
+    }
+  }, [taskChime]);
 
   const markUnreadTasks = useCallback(() => {
     unreadVersionRef.current += 1;
@@ -299,6 +346,23 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
   useEffect(() => {
     if (!isTaskAssignee || Platform.OS === 'web') return;
 
+    const projectId = Constants.easConfig?.projectId ?? Constants.expoConfig?.extra?.eas?.projectId;
+    if (!projectId) return;
+    const registration = createTaskPushRegistration({
+      getExpoToken: async (devicePushToken) =>
+        (await Notifications.getExpoPushTokenAsync({ projectId, devicePushToken })).data,
+      save: async (pushToken) => {
+        const reminders = scheduledRemindersRef.current ?? await readConfirmedReminders(session.user.id);
+        await notificationsApi.registerPushToken(session.token, pushToken, hasDeadlineAlarmSound, reminders);
+        if (pushRegistrationRef.current === registration) {
+          pushReadyRef.current = true;
+          registeredRemindersRef.current = JSON.stringify(reminders);
+        }
+      },
+      remove: (pushToken) => notificationsApi.removePushToken(session.token, pushToken),
+    });
+    pushRegistrationRef.current = registration;
+
     const register = async () => {
       await ensureAndroidChannels();
 
@@ -308,21 +372,34 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
         : (await Notifications.requestPermissionsAsync()).status;
       if (status !== 'granted') return;
 
-      const projectId = Constants.easConfig?.projectId ?? Constants.expoConfig?.extra?.eas?.projectId;
-      if (!projectId) return;
-
-      const pushToken = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
-      pushTokenRef.current = pushToken;
-      await notificationsApi.registerPushToken(session.token, pushToken, hasDeadlineAlarmSound);
+      await registration.register();
     };
 
-    void register().catch(() => undefined);
-    const tokenSubscription = Notifications.addPushTokenListener(({ data }) => {
-      pushTokenRef.current = data;
-      void notificationsApi.registerPushToken(session.token, data, hasDeadlineAlarmSound).catch(() => undefined);
+    const retryRegistration = () => {
+      void register().catch((error) => console.warn('Task push notifications unavailable', error));
+    };
+    retryRegistration();
+    // Convert the supplied native token without requesting it again (which re-fires this listener).
+    const tokenSubscription = Notifications.addPushTokenListener((devicePushToken) => {
+      void registration.register(devicePushToken).catch((error) => {
+        console.warn('Task push token refresh failed', error);
+      });
     });
-    return () => tokenSubscription.remove();
-  }, [isTaskAssignee, session.token]);
+    const appStateSubscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') retryRegistration();
+    });
+    const interval = setInterval(retryRegistration, 5 * 60_000);
+    return () => {
+      registration.dispose();
+      pushRegistrationRef.current = null;
+      pushReadyRef.current = false;
+      registeredRemindersRef.current = null;
+      scheduledRemindersRef.current = null;
+      tokenSubscription.remove();
+      appStateSubscription.remove();
+      clearInterval(interval);
+    };
+  }, [isTaskAssignee, session.token, session.user.id]);
 
   useEffect(() => {
     if (!isTaskAssignee || Platform.OS === 'web') return;
@@ -337,11 +414,22 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
         const canNotify = (await Notifications.getPermissionsAsync()).granted;
         const tasks = await tasksApi.list(session.token);
         if (!active) return;
-        if (canNotify) await syncLocalDeadlineReminders(tasks);
-        const newTasks = await announceNewTasks(tasks, session.user.id, canNotify);
+        if (canNotify) {
+          const confirmed = await syncLocalDeadlineReminders(tasks, session.user.id);
+          if (!active) return;
+          scheduledRemindersRef.current = confirmed;
+          if (JSON.stringify(scheduledRemindersRef.current) !== registeredRemindersRef.current) {
+            void pushRegistrationRef.current?.register().catch((error) => {
+              console.warn('Failed to register scheduled task reminders', error);
+            });
+          }
+        }
+        const pushReady = pushReadyRef.current;
+        const newTasks = await announceNewTasks(tasks, session.user.id, canNotify && !pushReady);
         if (!active || newTasks.length === 0) return;
         markUnreadTasks();
-        if (AppState.currentState === 'active') playNewTaskChime();
+        // Android can show a background push without notifying JavaScript.
+        taskChime.announce(taskIdsForPollChime(newTasks, canNotify && pushReady, foregroundSinceRef.current));
       } catch (error) {
         console.warn('Failed to schedule task notifications', error);
       } finally {
@@ -352,14 +440,17 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
     void refreshReminders();
     const interval = setInterval(() => void refreshReminders(), LOCAL_REMINDER_REFRESH_MS);
     const appStateSubscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void refreshReminders();
+      if (state === 'active') {
+        foregroundSinceRef.current = Date.now();
+        void refreshReminders();
+      }
     });
     return () => {
       active = false;
       clearInterval(interval);
       appStateSubscription.remove();
     };
-  }, [isTaskAssignee, markUnreadTasks, session.token, session.user.id]);
+  }, [taskChime, isTaskAssignee, markUnreadTasks, session.token, session.user.id]);
 
   useEffect(() => {
     if (!isTaskAssignee || Platform.OS === 'web') return;
@@ -368,15 +459,18 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
       if (!isTaskNotification(notification)) return;
       markUnreadTasks();
       if (isDeadlineNotification(notification)) Vibration.vibrate(DEADLINE_VIBRATION_PATTERN);
+      receiveTaskAssignment(notification);
     });
     const responseSubscription = Notifications.addNotificationResponseReceivedListener((response) => {
       if (!isTaskNotification(response.notification)) return;
+      taskChime.recordDelivered(assignmentTaskIds(response.notification));
       markUnreadTasks();
       onOpenTasks();
     });
 
     void Notifications.getLastNotificationResponseAsync().then((response) => {
       if (!response || !isTaskNotification(response.notification)) return;
+      taskChime.recordDelivered(assignmentTaskIds(response.notification));
       markUnreadTasks();
       onOpenTasks();
       void Notifications.clearLastNotificationResponseAsync();
@@ -386,16 +480,17 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
       receivedSubscription.remove();
       responseSubscription.remove();
     };
-  }, [isTaskAssignee, markUnreadTasks, onOpenTasks]);
+  }, [taskChime, receiveTaskAssignment, isTaskAssignee, markUnreadTasks, onOpenTasks]);
 
   const unregisterPushToken = useCallback(async () => {
     if (!isTaskAssignee) return;
-    if (Platform.OS !== 'web') await cancelLocalDeadlineReminders().catch(() => undefined);
-    const pushToken = pushTokenRef.current;
-    if (!pushToken) return;
-    await notificationsApi.removePushToken(session.token, pushToken).catch(() => undefined);
-    pushTokenRef.current = null;
-  }, [isTaskAssignee, session.token]);
+    await pushRegistrationRef.current?.unregister().catch(() => undefined);
+    if (Platform.OS !== 'web') {
+      await cancelLocalDeadlineReminders().catch(() => undefined);
+      await AsyncStorage.removeItem(reminderStorageKey(session.user.id));
+    }
+    pushReadyRef.current = false;
+  }, [isTaskAssignee, session.token, session.user.id]);
 
   return { hasUnreadTasks, markTasksViewed, taskNotificationVersion, unregisterPushToken };
 };

@@ -463,6 +463,18 @@ test('deadline reminders use the loud deadline channel for claimed tasks only', 
         listPushTokens: async () => [
           { token: 'ExpoPushToken[old_apk]', alarmSound: false },
           { token: 'ExpoPushToken[alarm_apk]', alarmSound: true },
+          { token: 'ExpoPushToken[confirmed]', alarmSound: true, scheduledReminders: [
+            `local-deadline:task_soon:hour_before:${Date.parse('2026-05-17T12:00:00.000Z')}`,
+            `local-deadline:task_due:deadline:${Date.parse('2026-05-17T12:00:00.000Z')}`,
+          ] },
+          // A task assigned while asleep has no confirmation; the old blanket flag is ignored.
+          { token: 'ExpoPushToken[asleep]', alarmSound: true, localReminders: true, scheduledReminders: [] },
+          { token: 'ExpoPushToken[rescheduled]', alarmSound: true, scheduledReminders: [
+            `local-deadline:task_due:deadline:${Date.parse('2026-05-17T11:00:00.000Z')}`,
+          ] },
+          { token: 'ExpoPushToken[other_kind]', alarmSound: true, scheduledReminders: [
+            `local-deadline:task_due:hour_before:${Date.parse('2026-05-17T12:00:00.000Z')}`,
+          ] },
         ],
         deletePushToken: async () => undefined,
       },
@@ -477,6 +489,12 @@ test('deadline reminders use the loud deadline channel for claimed tasks only', 
     await sendTaskDeadlineReminders();
     assert.deepEqual(claimedKinds, ['hour_before', 'deadline']);
     assert.equal(requests.length, 2);
+    for (const batch of requests) {
+      assert.deepEqual(batch.map(message => message.to), [
+        'ExpoPushToken[old_apk]', 'ExpoPushToken[alarm_apk]', 'ExpoPushToken[asleep]',
+        'ExpoPushToken[rescheduled]', 'ExpoPushToken[other_kind]',
+      ]);
+    }
     const [soon, soonAlarm] = requests[0];
     const [due, dueAlarm] = requests[1];
     assert.equal(soon.title, 'Через 1 час срок задачи');

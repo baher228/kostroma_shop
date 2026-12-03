@@ -23,12 +23,42 @@ test('all Russia migrations apply and the existing migration runner is repeatabl
   const first = await db.query('SELECT name FROM schema_migrations ORDER BY name');
   const migrationCount = readdirSync(path.resolve(__dirname, '../migrations')).filter(name => name.endsWith('.sql')).length;
   assert.equal(first.rows.length, migrationCount);
-  assert.equal(first.rows.at(-1).name, '019_audio_qc_vad_only.sql');
+  assert.equal(first.rows.at(-1).name, '020_push_token_local_reminders.sql');
   await migrate();
   assert.deepEqual((await db.query('SELECT name FROM schema_migrations ORDER BY name')).rows, first.rows);
   const tables = await db.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename LIKE 'qc_%'");
   assert.equal(tables.rows.length, 7);
   assert.ok((await db.query("SELECT id FROM users WHERE role = 'worker'")).rows.length);
+});
+
+test('push-token upserts persist per-device alarm confirmations and logout is user-scoped', async () => {
+  const dbPath = require.resolve('../dist/db/personalDb');
+  const repositoryPath = require.resolve('../dist/repositories/notificationRepository');
+  const previousDb = require.cache[dbPath];
+  const previousRepository = require.cache[repositoryPath];
+  let repository;
+  try {
+    require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { personalDb: db } };
+    delete require.cache[repositoryPath];
+    repository = require(repositoryPath);
+  } finally {
+    if (previousDb) require.cache[dbPath] = previousDb; else delete require.cache[dbPath];
+    if (previousRepository) require.cache[repositoryPath] = previousRepository; else delete require.cache[repositoryPath];
+  }
+  const token = 'ExpoPushToken[integration]';
+  const reminders = ['local-deadline:task:deadline:1800000000000'];
+  await repository.savePushToken('u_worker_01', token, true, reminders);
+  assert.deepEqual(await repository.listPushTokens('u_worker_01'), [
+    { token, alarmSound: true, scheduledReminders: reminders },
+  ]);
+  await repository.savePushToken('u_worker_01', token, false, []);
+  assert.deepEqual(await repository.listPushTokens('u_worker_01'), [
+    { token, alarmSound: false, scheduledReminders: [] },
+  ]);
+  await repository.deletePushToken('u_manager_01', token);
+  assert.equal((await repository.listPushTokens('u_worker_01')).length, 1);
+  await repository.deletePushToken('u_worker_01', token);
+  assert.deepEqual(await repository.listPushTokens('u_worker_01'), []);
 });
 
 test('QC migration enforces existing identities, valid timing, and media constraints', async () => {

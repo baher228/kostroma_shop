@@ -8,6 +8,7 @@ import { AppState, Platform, Vibration } from 'react-native';
 import { notificationsApi } from '../api/notifications';
 import { tasksApi } from '../api/tasks';
 import { Session, Task } from '../types/models';
+import { createTaskPushRegistration } from './taskPushRegistration';
 
 const TASK_NOTIFICATION_TYPES = new Set(['task_assigned', 'task_deadline']);
 const DEADLINE_NOTIFICATION_TYPE = 'task_deadline';
@@ -237,7 +238,7 @@ const isDeadlineNotification = (notification: Notifications.Notification) =>
 export const useTaskNotifications = (session: Session, onOpenTasks: () => void) => {
   const [hasUnreadTasks, setHasUnreadTasks] = useState(false);
   const [taskNotificationVersion, setTaskNotificationVersion] = useState(0);
-  const pushTokenRef = useRef<string | null>(null);
+  const pushRegistrationRef = useRef<ReturnType<typeof createTaskPushRegistration> | null>(null);
   // Once the server can reach this tablet by push, its «Новая задача» push replaces the local announcement.
   const pushReadyRef = useRef(false);
   const unreadVersionRef = useRef(0);
@@ -301,6 +302,18 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
   useEffect(() => {
     if (!isTaskAssignee || Platform.OS === 'web') return;
 
+    const projectId = Constants.easConfig?.projectId ?? Constants.expoConfig?.extra?.eas?.projectId;
+    if (!projectId) return;
+    const registration = createTaskPushRegistration({
+      getExpoToken: async () => (await Notifications.getExpoPushTokenAsync({ projectId })).data,
+      save: async (pushToken) => {
+        await notificationsApi.registerPushToken(session.token, pushToken, hasDeadlineAlarmSound);
+        if (pushRegistrationRef.current === registration) pushReadyRef.current = true;
+      },
+      remove: (pushToken) => notificationsApi.removePushToken(session.token, pushToken),
+    });
+    pushRegistrationRef.current = registration;
+
     const register = async () => {
       await ensureAndroidChannels();
 
@@ -310,28 +323,26 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
         : (await Notifications.requestPermissionsAsync()).status;
       if (status !== 'granted') return;
 
-      const projectId = Constants.easConfig?.projectId ?? Constants.expoConfig?.extra?.eas?.projectId;
-      if (!projectId) return;
-
-      const pushToken = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
-      pushTokenRef.current = pushToken;
-      await notificationsApi.registerPushToken(session.token, pushToken, hasDeadlineAlarmSound);
-      pushReadyRef.current = true;
+      await registration.register();
     };
 
-    void register().catch((error) => console.warn('Task push notifications unavailable', error));
-    const tokenSubscription = Notifications.addPushTokenListener(({ data }) => {
-      pushTokenRef.current = data;
-      void notificationsApi
-        .registerPushToken(session.token, data, hasDeadlineAlarmSound)
-        .then(() => {
-          pushReadyRef.current = true;
-        })
-        .catch(() => undefined);
+    const retryRegistration = () => {
+      void register().catch((error) => console.warn('Task push notifications unavailable', error));
+    };
+    retryRegistration();
+    // This listener supplies a native FCM/APNs token, not an Expo push token.
+    const tokenSubscription = Notifications.addPushTokenListener(retryRegistration);
+    const appStateSubscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') retryRegistration();
     });
+    const interval = setInterval(retryRegistration, 5 * 60_000);
     return () => {
+      registration.dispose();
+      pushRegistrationRef.current = null;
       pushReadyRef.current = false;
       tokenSubscription.remove();
+      appStateSubscription.remove();
+      clearInterval(interval);
     };
   }, [isTaskAssignee, session.token]);
 
@@ -402,11 +413,8 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
 
   const unregisterPushToken = useCallback(async () => {
     if (!isTaskAssignee) return;
+    await pushRegistrationRef.current?.unregister().catch(() => undefined);
     if (Platform.OS !== 'web') await cancelLocalDeadlineReminders().catch(() => undefined);
-    const pushToken = pushTokenRef.current;
-    if (!pushToken) return;
-    await notificationsApi.removePushToken(session.token, pushToken).catch(() => undefined);
-    pushTokenRef.current = null;
     pushReadyRef.current = false;
   }, [isTaskAssignee, session.token]);
 

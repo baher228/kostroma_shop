@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createTaskPushRegistration } from '../frontend/src/hooks/taskPushRegistration.ts';
+
+const deferred = () => {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+};
+
+test('a native-token rotation re-fetches Expo tokens; logout removes all registered Expo tokens', async () => {
+  const saved = [];
+  const removed = [];
+  const tokens = ['ExpoPushToken[first]', 'ExpoPushToken[rotated]'];
+  const registration = createTaskPushRegistration({
+    getExpoToken: async () => tokens.shift(),
+    save: async (token) => { saved.push(token); },
+    remove: async (token) => { removed.push(token); },
+  });
+  await registration.register();
+  await registration.register();
+  await registration.unregister();
+  assert.deepEqual(saved, ['ExpoPushToken[first]', 'ExpoPushToken[rotated]']);
+  assert.deepEqual(removed, saved);
+});
+
+test('logout waits for an in-flight save, then deletes the token and blocks later registrations', async () => {
+  const saving = deferred();
+  const saved = deferred();
+  const calls = [];
+  const registration = createTaskPushRegistration({
+    getExpoToken: async () => 'ExpoPushToken[first]',
+    save: async () => { saved.resolve(); await saving.promise; calls.push('save'); },
+    remove: async () => { calls.push('delete'); },
+  });
+  const registering = registration.register();
+  await saved.promise;
+  const unregistering = registration.unregister();
+  const queued = registration.register();
+  saving.resolve();
+  await Promise.all([registering, unregistering, queued]);
+  await registration.register();
+  assert.deepEqual(calls, ['save', 'delete']);
+});
+
+test('logout during token acquisition does not register the late token', async () => {
+  const acquired = deferred();
+  const fetching = deferred();
+  const registration = createTaskPushRegistration({
+    getExpoToken: async () => { fetching.resolve(); return acquired.promise; },
+    save: async () => assert.fail('must not register after logout'),
+    remove: async () => assert.fail('no token was saved'),
+  });
+  const registering = registration.register();
+  await fetching.promise;
+  const unregistering = registration.unregister();
+  acquired.resolve('ExpoPushToken[late]');
+  await Promise.all([registering, unregistering]);
+});
+
+test('failed registration can retry and an ambiguously saved token is still removed on logout', async () => {
+  let count = 0;
+  const removed = [];
+  const registration = createTaskPushRegistration({
+    getExpoToken: async () => 'ExpoPushToken[first]',
+    save: async () => { if (++count === 1) throw new Error('timeout'); },
+    remove: async (token) => { removed.push(token); },
+  });
+  await assert.rejects(registration.register(), /timeout/);
+  await registration.register();
+  await registration.unregister();
+  assert.equal(count, 2);
+  assert.deepEqual(removed, ['ExpoPushToken[first]']);
+});

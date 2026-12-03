@@ -63,6 +63,9 @@ jobs:
       - name: Verify tablet update scheduling
         run: node --experimental-strip-types --test scripts/tablet-auto-update.test.mjs
 
+      - name: Verify tablet task notifications
+        run: node --experimental-strip-types --test scripts/tablet-task-notifications.test.mjs
+
       - name: Validate deployment env generation
         run: node --test scripts/write-production-env.test.mjs
 

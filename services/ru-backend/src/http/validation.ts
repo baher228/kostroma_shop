@@ -139,7 +139,7 @@ export const reviewTaskPhotoSchema = z.object({
 export const pushTokenSchema = z.object({
   pushToken: z.string().trim().regex(/^(?:Expo|Exponent)PushToken\[[A-Za-z0-9_-]+\]$/),
   alarmSound: z.boolean().optional().default(false),
-  localReminders: z.boolean().optional().default(false),
+  scheduledReminders: z.array(z.string().max(250)).max(1000).optional().default([]),
 });
 
 export const createUserSchema = z.object({

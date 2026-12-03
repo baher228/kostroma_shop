@@ -17,8 +17,7 @@ type PushMessage = {
   body: string;
   channelId: string;
   alarmChannelId?: string;
-  // Tablets that schedule deadline alarms on the device would otherwise ring twice.
-  skipLocalReminderDevices?: boolean;
+  scheduledReminderId?: string;
   data: Record<string, string>;
 };
 
@@ -28,15 +27,15 @@ export const registerTaskAssigneePushToken = (
   userId: string,
   token: string,
   alarmSound: boolean,
-  localReminders: boolean,
-) => savePushToken(userId, token, alarmSound, localReminders);
+  scheduledReminders: string[],
+) => savePushToken(userId, token, alarmSound, scheduledReminders);
 
 export const removeTaskAssigneePushToken = (userId: string, token: string) =>
   deletePushToken(userId, token);
 
 const sendPushToUser = async (userId: string, message: PushMessage) => {
   const tokens = (await listPushTokens(userId)).filter(
-    (token) => !(message.skipLocalReminderDevices && token.localReminders),
+    (token) => !message.scheduledReminderId || !token.scheduledReminders?.includes(message.scheduledReminderId),
   );
   for (let start = 0; start < tokens.length; start += 100) {
     const batch = tokens.slice(start, start + 100);
@@ -104,7 +103,7 @@ export const sendTaskDeadlineReminders = async () => {
           body: task.title,
           channelId: 'task-deadlines',
           alarmChannelId: 'task-deadline-alarm',
-          skipLocalReminderDevices: true,
+          scheduledReminderId: `local-deadline:${task.id}:${kind}:${Date.parse(task.deadlineAt!)}`,
           data: { type: 'task_deadline', kind, taskId: task.id },
         }).catch((error) => {
           console.error(`Failed to send ${kind} reminder for task ${task.id}:`, error);

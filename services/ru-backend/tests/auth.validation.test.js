@@ -82,6 +82,11 @@ test('personal workflow schemas validate expected fields', () => {
   assert.throws(() => pushTokenSchema.parse({ pushToken: 'not-a-push-token' }));
   assert.equal(pushTokenSchema.parse({ pushToken: 'ExpoPushToken[abc]' }).alarmSound, false);
   assert.equal(pushTokenSchema.parse({ pushToken: 'ExpoPushToken[abc]', alarmSound: true }).alarmSound, true);
+  assert.deepEqual(pushTokenSchema.parse({ pushToken: 'ExpoPushToken[abc]', localReminders: true }).scheduledReminders, []);
+  const ids = ['local-deadline:task:deadline:1800000000000'];
+  assert.deepEqual(pushTokenSchema.parse({ pushToken: 'ExpoPushToken[abc]', scheduledReminders: ids }).scheduledReminders, ids);
+  assert.throws(() => pushTokenSchema.parse({ pushToken: 'ExpoPushToken[abc]', scheduledReminders: ['x'.repeat(251)] }));
+  assert.throws(() => pushTokenSchema.parse({ pushToken: 'ExpoPushToken[abc]', scheduledReminders: Array(1001).fill('x') }));
   assert.equal(createUserSchema.parse({
     username: 'worker.user',
     firstName: 'Ivan',

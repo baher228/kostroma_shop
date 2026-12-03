@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createTaskPushRegistration } from '../frontend/src/hooks/taskPushRegistration.ts';
+import { confirmedDeadlineReminders } from '../frontend/src/hooks/taskDeadlineReminderState.ts';
 
 const deferred = () => {
   let resolve;
@@ -71,4 +72,18 @@ test('failed registration can retry and an ambiguously saved token is still remo
   await registration.unregister();
   assert.equal(count, 2);
   assert.deepEqual(removed, ['ExpoPushToken[first]']);
+});
+
+test('only confirmed alarms suppress pushes, including fired alarms across restarts', () => {
+  const planned = [
+    { id: 'scheduled', at: 200 },
+    { id: 'failed-to-schedule', at: 200 },
+    { id: 'fired', at: 50 },
+    { id: 'missed-while-asleep', at: 50 },
+    { id: 'cancelled-in-system', at: 200 },
+  ];
+  const confirmed = confirmedDeadlineReminders(
+    planned, ['scheduled'], ['fired', 'changed-deadline', 'completed-task', 'cancelled-in-system'], 100,
+  );
+  assert.deepEqual(confirmed, ['fired', 'scheduled']);
 });

@@ -31,6 +31,36 @@ test('all Russia migrations apply and the existing migration runner is repeatabl
   assert.ok((await db.query("SELECT id FROM users WHERE role = 'worker'")).rows.length);
 });
 
+test('push-token upserts persist per-device alarm confirmations and logout is user-scoped', async () => {
+  const dbPath = require.resolve('../dist/db/personalDb');
+  const repositoryPath = require.resolve('../dist/repositories/notificationRepository');
+  const previousDb = require.cache[dbPath];
+  const previousRepository = require.cache[repositoryPath];
+  let repository;
+  try {
+    require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { personalDb: db } };
+    delete require.cache[repositoryPath];
+    repository = require(repositoryPath);
+  } finally {
+    if (previousDb) require.cache[dbPath] = previousDb; else delete require.cache[dbPath];
+    if (previousRepository) require.cache[repositoryPath] = previousRepository; else delete require.cache[repositoryPath];
+  }
+  const token = 'ExpoPushToken[integration]';
+  const reminders = ['local-deadline:task:deadline:1800000000000'];
+  await repository.savePushToken('u_worker_01', token, true, reminders);
+  assert.deepEqual(await repository.listPushTokens('u_worker_01'), [
+    { token, alarmSound: true, scheduledReminders: reminders },
+  ]);
+  await repository.savePushToken('u_worker_01', token, false, []);
+  assert.deepEqual(await repository.listPushTokens('u_worker_01'), [
+    { token, alarmSound: false, scheduledReminders: [] },
+  ]);
+  await repository.deletePushToken('u_manager_01', token);
+  assert.equal((await repository.listPushTokens('u_worker_01')).length, 1);
+  await repository.deletePushToken('u_worker_01', token);
+  assert.deepEqual(await repository.listPushTokens('u_worker_01'), []);
+});
+
 test('QC migration enforces existing identities, valid timing, and media constraints', async () => {
   const base = ['migration-session', 'shop_main', 'u_worker_01', 'u_manager_01', '2026-08-01T10:00:00Z'];
   const insert = 'INSERT INTO qc_sessions(id,shop_id,seller_id,created_by,started_at) VALUES($1,$2,$3,$4,$5)';

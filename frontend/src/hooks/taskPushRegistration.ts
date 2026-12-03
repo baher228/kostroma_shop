@@ -1,5 +1,7 @@
+import type { DevicePushToken } from 'expo-notifications';
+
 type PushRegistrationActions = {
-  getExpoToken: () => Promise<string>;
+  getExpoToken: (devicePushToken?: DevicePushToken) => Promise<string>;
   save: (token: string) => Promise<unknown>;
   remove: (token: string) => Promise<unknown>;
 };
@@ -10,10 +12,10 @@ export const createTaskPushRegistration = (actions: PushRegistrationActions) => 
   let pending: Promise<unknown> = Promise.resolve();
 
   return {
-    register: () => {
+    register: (devicePushToken?: DevicePushToken) => {
       const registration = pending.then(async () => {
         if (stopped) return;
-        const token = await actions.getExpoToken();
+        const token = await actions.getExpoToken(devicePushToken);
         if (stopped) return;
         // Keep attempted tokens too: a timed-out save may still have reached the server.
         tokens.add(token);

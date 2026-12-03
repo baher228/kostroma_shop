@@ -328,7 +328,8 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
     const projectId = Constants.easConfig?.projectId ?? Constants.expoConfig?.extra?.eas?.projectId;
     if (!projectId) return;
     const registration = createTaskPushRegistration({
-      getExpoToken: async () => (await Notifications.getExpoPushTokenAsync({ projectId })).data,
+      getExpoToken: async (devicePushToken) =>
+        (await Notifications.getExpoPushTokenAsync({ projectId, devicePushToken })).data,
       save: async (pushToken) => {
         const reminders = scheduledRemindersRef.current ?? await readConfirmedReminders(session.user.id);
         await notificationsApi.registerPushToken(session.token, pushToken, hasDeadlineAlarmSound, reminders);
@@ -357,8 +358,12 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
       void register().catch((error) => console.warn('Task push notifications unavailable', error));
     };
     retryRegistration();
-    // This listener supplies a native FCM/APNs token, not an Expo push token.
-    const tokenSubscription = Notifications.addPushTokenListener(retryRegistration);
+    // Convert the supplied native token without requesting it again (which re-fires this listener).
+    const tokenSubscription = Notifications.addPushTokenListener((devicePushToken) => {
+      void registration.register(devicePushToken).catch((error) => {
+        console.warn('Task push token refresh failed', error);
+      });
+    });
     const appStateSubscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') retryRegistration();
     });

@@ -13,14 +13,17 @@ test('a native-token rotation re-fetches Expo tokens; logout removes all registe
   const saved = [];
   const removed = [];
   const tokens = ['ExpoPushToken[first]', 'ExpoPushToken[rotated]'];
+  const nativeToken = { type: 'android', data: 'native-fcm-token' };
+  const inputs = [];
   const registration = createTaskPushRegistration({
-    getExpoToken: async () => tokens.shift(),
+    getExpoToken: async (input) => { inputs.push(input); return tokens.shift(); },
     save: async (token) => { saved.push(token); },
     remove: async (token) => { removed.push(token); },
   });
   await registration.register();
-  await registration.register();
+  await registration.register(nativeToken);
   await registration.unregister();
+  assert.deepEqual(inputs, [undefined, nativeToken]);
   assert.deepEqual(saved, ['ExpoPushToken[first]', 'ExpoPushToken[rotated]']);
   assert.deepEqual(removed, saved);
 });

@@ -17,19 +17,27 @@ type PushMessage = {
   body: string;
   channelId: string;
   alarmChannelId?: string;
+  // Tablets that schedule deadline alarms on the device would otherwise ring twice.
+  skipLocalReminderDevices?: boolean;
   data: Record<string, string>;
 };
 
 const deadlineAlarmSound = 'deadline_alarm.wav';
 
-export const registerTaskAssigneePushToken = (userId: string, token: string, alarmSound: boolean) =>
-  savePushToken(userId, token, alarmSound);
+export const registerTaskAssigneePushToken = (
+  userId: string,
+  token: string,
+  alarmSound: boolean,
+  localReminders: boolean,
+) => savePushToken(userId, token, alarmSound, localReminders);
 
 export const removeTaskAssigneePushToken = (userId: string, token: string) =>
   deletePushToken(userId, token);
 
 const sendPushToUser = async (userId: string, message: PushMessage) => {
-  const tokens = await listPushTokens(userId);
+  const tokens = (await listPushTokens(userId)).filter(
+    (token) => !(message.skipLocalReminderDevices && token.localReminders),
+  );
   for (let start = 0; start < tokens.length; start += 100) {
     const batch = tokens.slice(start, start + 100);
     const response = await fetch(expoPushUrl, {
@@ -56,15 +64,19 @@ const sendPushToUser = async (userId: string, message: PushMessage) => {
         }),
       ),
     });
-    if (!response.ok) continue;
+    if (!response.ok) {
+      console.error(`Expo push request failed with HTTP ${response.status}`);
+      continue;
+    }
 
     const result = (await response.json().catch(() => ({}))) as ExpoPushResponse;
     await Promise.all(
-      (result.data ?? []).map((ticket, index) =>
-        ticket.status === 'error' && ticket.details?.error === 'DeviceNotRegistered'
-          ? deletePushToken(userId, batch[index].token)
-          : undefined,
-      ),
+      (result.data ?? []).map((ticket, index) => {
+        if (ticket.status !== 'error') return undefined;
+        if (ticket.details?.error === 'DeviceNotRegistered') return deletePushToken(userId, batch[index].token);
+        console.error(`Expo push rejected: ${ticket.details?.error ?? 'unknown error'}`);
+        return undefined;
+      }),
     );
   }
 };
@@ -92,6 +104,7 @@ export const sendTaskDeadlineReminders = async () => {
           body: task.title,
           channelId: 'task-deadlines',
           alarmChannelId: 'task-deadline-alarm',
+          skipLocalReminderDevices: true,
           data: { type: 'task_deadline', kind, taskId: task.id },
         }).catch((error) => {
           console.error(`Failed to send ${kind} reminder for task ${task.id}:`, error);

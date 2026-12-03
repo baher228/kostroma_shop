@@ -24,7 +24,7 @@ const nativeApplication =
 const hasDeadlineAlarmSound = Number(nativeApplication?.nativeBuildVersion ?? 0) >= DEADLINE_ALARM_MIN_BUILD;
 const deadlineChannelId = hasDeadlineAlarmSound ? DEADLINE_ALARM_CHANNEL_ID : 'task-deadlines';
 
-// The APKs have no FCM config, so remote pushes never arrive; deadline reminders are scheduled on the device.
+// Deadline reminders are scheduled on the device so they ring on time even offline; the server skips them for this tablet.
 const LOCAL_REMINDER_PREFIX = 'local-deadline:';
 const LOCAL_REMINDER_REFRESH_MS = 30_000;
 const LOCAL_NEW_TASK_PREFIX = 'local-new-task:';
@@ -127,7 +127,7 @@ const playNewTaskChime = () => {
   }
 };
 
-// Without FCM the server's «Новая задача» push never arrives, so the tablet announces new tasks itself.
+// APKs without FCM never receive the server's «Новая задача» push, so the tablet announces new tasks itself.
 const announceNewTasks = async (tasks: Task[], userId: string, canNotify: boolean) => {
   const storageKey = knownTasksStorageKey(userId);
   const knownTaskIds = await readKnownTaskIds(storageKey);
@@ -238,6 +238,8 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
   const [hasUnreadTasks, setHasUnreadTasks] = useState(false);
   const [taskNotificationVersion, setTaskNotificationVersion] = useState(0);
   const pushTokenRef = useRef<string | null>(null);
+  // Once the server can reach this tablet by push, its «Новая задача» push replaces the local announcement.
+  const pushReadyRef = useRef(false);
   const unreadVersionRef = useRef(0);
   const viewedVersionRef = useRef(0);
   const storageKey = unreadStorageKey(session.user.id);
@@ -314,14 +316,23 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
       const pushToken = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
       pushTokenRef.current = pushToken;
       await notificationsApi.registerPushToken(session.token, pushToken, hasDeadlineAlarmSound);
+      pushReadyRef.current = true;
     };
 
-    void register().catch(() => undefined);
+    void register().catch((error) => console.warn('Task push notifications unavailable', error));
     const tokenSubscription = Notifications.addPushTokenListener(({ data }) => {
       pushTokenRef.current = data;
-      void notificationsApi.registerPushToken(session.token, data, hasDeadlineAlarmSound).catch(() => undefined);
+      void notificationsApi
+        .registerPushToken(session.token, data, hasDeadlineAlarmSound)
+        .then(() => {
+          pushReadyRef.current = true;
+        })
+        .catch(() => undefined);
     });
-    return () => tokenSubscription.remove();
+    return () => {
+      pushReadyRef.current = false;
+      tokenSubscription.remove();
+    };
   }, [isTaskAssignee, session.token]);
 
   useEffect(() => {
@@ -338,10 +349,11 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
         const tasks = await tasksApi.list(session.token);
         if (!active) return;
         if (canNotify) await syncLocalDeadlineReminders(tasks);
-        const newTasks = await announceNewTasks(tasks, session.user.id, canNotify);
+        const pushReady = pushReadyRef.current;
+        const newTasks = await announceNewTasks(tasks, session.user.id, canNotify && !pushReady);
         if (!active || newTasks.length === 0) return;
         markUnreadTasks();
-        if (AppState.currentState === 'active') playNewTaskChime();
+        if (!pushReady && AppState.currentState === 'active') playNewTaskChime();
       } catch (error) {
         console.warn('Failed to schedule task notifications', error);
       } finally {
@@ -395,6 +407,7 @@ export const useTaskNotifications = (session: Session, onOpenTasks: () => void) 
     if (!pushToken) return;
     await notificationsApi.removePushToken(session.token, pushToken).catch(() => undefined);
     pushTokenRef.current = null;
+    pushReadyRef.current = false;
   }, [isTaskAssignee, session.token]);
 
   return { hasUnreadTasks, markTasksViewed, taskNotificationVersion, unregisterPushToken };

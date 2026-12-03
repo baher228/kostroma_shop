@@ -5,7 +5,7 @@ export const notificationsApi = {
     request('/api/notifications/push-token', {
       method: 'PUT',
       token,
-      body: { pushToken, alarmSound },
+      body: { pushToken, alarmSound, localReminders: true },
     }),
   removePushToken: (token: string, pushToken: string) =>
     request('/api/notifications/push-token', {

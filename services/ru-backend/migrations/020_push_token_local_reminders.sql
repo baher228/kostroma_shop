@@ -1,0 +1,2 @@
+ALTER TABLE user_push_tokens
+  ADD COLUMN IF NOT EXISTS local_reminders BOOLEAN NOT NULL DEFAULT FALSE;

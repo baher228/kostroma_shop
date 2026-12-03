@@ -24,6 +24,7 @@
     "android": {
       "package": "com.gringobochka.analitika",
       "versionCode": 4,
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#166534"

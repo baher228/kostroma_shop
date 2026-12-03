@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "157233987736",
+    "project_id": "analitika-pp",
+    "storage_bucket": "analitika-pp.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:157233987736:android:893aaf2cc0a7d41a8d50ed",
+        "android_client_info": {
+          "package_name": "com.gringobochka.analitika"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAliaGT--98uwxTUtJZ27Ba3rELKFowiV8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

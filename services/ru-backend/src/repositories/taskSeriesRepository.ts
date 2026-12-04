@@ -87,6 +87,14 @@ export const listActiveTaskSeries = async (): Promise<TaskSeries[]> => {
   return result.rows.map(mapSeries);
 };
 
+export const listActiveTaskSeriesForAssignee = async (assigneeId: string): Promise<TaskSeries[]> => {
+  const result = await personalDb.query<TaskSeriesDbRow>(
+    `SELECT ${selectFields} FROM task_series WHERE active AND $1 = ANY(assignee_ids);`,
+    [assigneeId],
+  );
+  return result.rows.map(mapSeries);
+};
+
 export const advanceTaskSeries = async (
   id: string,
   expectedNextDeadlineAt: string,

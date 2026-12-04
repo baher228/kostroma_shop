@@ -69,6 +69,9 @@ jobs:
       - name: Verify today’s recurring tasks on tablet home
         run: node --experimental-strip-types --test scripts/tablet-home-recurring-tasks.test.mjs
 
+      - name: Verify tablet task calendar
+        run: node --experimental-strip-types --test scripts/tablet-task-calendar.test.mjs
+
       - name: Validate deployment env generation
         run: node --test scripts/write-production-env.test.mjs
 

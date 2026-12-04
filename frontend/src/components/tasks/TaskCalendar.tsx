@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { TASK_TIME_ZONE, taskMoscowDate, taskMoscowDayStart } from '../../../../shared/task-deadline';
 import type { PlannedTask, Task } from '../../types/models';
 import { homeTheme as t } from '../home/theme';
 import { taskCalendarStatus, todayTasks, weekTasks } from './taskCalendar';
@@ -12,12 +13,15 @@ const timeOfDay = ['Утро', 'День', 'Вечер'];
 const statusLabels = { done: 'сделано', missed: 'пропущено', planned: 'по плану' };
 const statusGlyph = { done: '✓', missed: '×', planned: '' };
 const todayBlue = '#12568e';
-const timeFormat = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' });
-const shortDate = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit' });
-const fullDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long' });
+const timeFormat = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: TASK_TIME_ZONE });
+const shortDate = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', timeZone: TASK_TIME_ZONE });
+const fullDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', timeZone: TASK_TIME_ZONE });
 
-const weekRange = (first: Date, last: Date) =>
-  (first.getMonth() === last.getMonth() ? first.getDate() : fullDate.format(first)) + '–' + fullDate.format(last);
+const weekRange = (first: Date, last: Date) => {
+  const start = taskMoscowDate(+first);
+  const end = taskMoscowDate(+last);
+  return (start.getUTCMonth() === end.getUTCMonth() ? start.getUTCDate() : fullDate.format(first)) + '–' + fullDate.format(last);
+};
 
 type Props = {
   tasks: Task[];
@@ -38,6 +42,7 @@ export const TaskCalendar = ({
   const fs = (value: number) => Math.round(value * fontScale);
   const today = useMemo(() => view === 'today' ? todayTasks(tasks, now) : null, [tasks, now, view]);
   const week = useMemo(() => view === 'week' ? weekTasks(tasks, planned, now) : null, [tasks, planned, now, view]);
+  const startOfToday = taskMoscowDayStart(now);
 
   const caption = (label: string) => (
     <Text accessibilityRole="header" style={[styles.caption, { fontSize: fs(16) }]}>□  {label}</Text>
@@ -54,8 +59,7 @@ export const TaskCalendar = ({
     const waiting = task.photoReviewStatus === 'pending';
     const due = task.deadlineAt ? new Date(task.deadlineAt) : null;
     const urgent = status === 'missed' || (due && +due - now <= 2 * 60 * 60 * 1000);
-    const created = new Date(task.createdAt);
-    const isNew = created.toDateString() === new Date(now).toDateString();
+    const isNew = taskMoscowDayStart(Date.parse(task.createdAt)) === startOfToday;
     const badge = waiting ? 'на проверке' : status === 'done' ? statusLabels.done : status === 'missed' && showDate ? statusLabels.missed : urgent ? 'срочно' : isNew ? 'новая' : '';
     const meta = [
       due && Number.isFinite(+due) ? `до ${showDate ? shortDate.format(due) + ' ' : ''}${timeFormat.format(due)}` : 'без срока',
@@ -96,7 +100,7 @@ export const TaskCalendar = ({
           <>
             <View style={styles.summary}>
               <Text accessibilityRole="header" style={[styles.date, { fontSize: fs(22) }]}>
-                Сегодня, {daysOfWeek[(new Date(now).getDay() + 6) % 7].toLowerCase()} {'\n'}{shortDate.format(now)}
+                Сегодня, {daysOfWeek[(taskMoscowDate(now).getUTCDay() + 6) % 7].toLowerCase()} {'\n'}{shortDate.format(now)} · МСК
               </Text>
               <Text style={[styles.meta, { fontSize: fs(16) }]}>{today.done} из {today.oneOff.length + today.regularCount}</Text>
             </View>
@@ -140,7 +144,7 @@ export const TaskCalendar = ({
           <>
             <View style={styles.summary}>
               <Text accessibilityRole="header" style={[styles.date, { fontSize: fs(22) }]}>
-                {weekRange(week.days[0], week.days[6])}
+                {weekRange(week.days[0], week.days[6])} · МСК
               </Text>
               {week.onTimePercent !== null && (
                 <Text style={[styles.meta, { fontSize: fs(16) }]}>регулярные: {week.onTimePercent}% вовремя</Text>
@@ -193,13 +197,13 @@ export const TaskCalendar = ({
             {caption(`Разовые задачи недели · ${week.oneOff.length}`)}
             {week.oneOff.length === 0 && <Text style={[styles.meta, { fontSize: fs(15) }]}>На этой неделе нет разовых задач.</Text>}
             {week.oneOff.map(({ task, date }) => {
-              const isToday = new Date(date).toDateString() === new Date(now).toDateString();
+              const isToday = taskMoscowDayStart(date) === startOfToday;
               const status = taskCalendarStatus(task, now);
               return (
                 <Pressable key={task.id} accessibilityRole="button" onPress={() => onTask(task)}
                   style={[styles.card, styles.weekCard, isToday && status !== 'done' && styles.cardYellow]}>
                   <Text style={[styles.meta, isToday && styles.blue, { fontSize: fs(14) }]}>
-                    {daysOfWeek[(new Date(date).getDay() + 6) % 7]}{'\n'}{isToday ? 'сегодня' : shortDate.format(date)}
+                    {daysOfWeek[(taskMoscowDate(date).getUTCDay() + 6) % 7]}{'\n'}{isToday ? 'сегодня' : shortDate.format(date)}
                   </Text>
                   <Text style={[styles.taskTitle, { fontSize: fs(17) }]}>{task.title}</Text>
                   <Text style={[styles.badge, status === 'done' && styles.badgeDone, status === 'missed' && styles.red, { fontSize: fs(14) }]}>

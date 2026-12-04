@@ -25,7 +25,7 @@ import {
   taskGroupKey,
   taskTimeParts,
 } from "../../../shared/task-timeline";
-import { resolveTaskDeadlineAtSubmission } from "../../../shared/task-deadline";
+import { formatTaskDateTime, resolveTaskDeadlineAtSubmission, taskMoscowDate } from "../../../shared/task-deadline";
 import { TaskCalendar } from "./tasks/TaskCalendar";
 import type { TaskView } from "./tasks/TaskCalendar";
 
@@ -106,32 +106,12 @@ const TimeCarousel = ({
 const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : "Ошибка сервера.";
 
-const formatDate = (iso: string) => {
-  const date = new Date(iso);
-  if (Number.isNaN(date.valueOf())) {
-    return "";
-  }
-  return date.toLocaleString("ru-RU", {
-    day: "2-digit",
-    month: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-};
-
 const formatDateKey = (value: string) => {
   const [year, month, day] = value.split("-").map(Number);
   if (!year || !month || !day) {
     return "";
   }
   return `${String(day).padStart(2, "0")}.${String(month).padStart(2, "0")}.${year}`;
-};
-
-const toDateKey = (date: Date) => {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
 };
 
 const reviewLabel = (task: Task) => {
@@ -143,38 +123,22 @@ const reviewLabel = (task: Task) => {
 };
 
 const monthTitle = (date: Date) =>
-  date.toLocaleDateString("ru-RU", { month: "long", year: "numeric" });
+  date.toLocaleDateString("ru-RU", { month: "long", year: "numeric", timeZone: "UTC" });
+
+const calendarMonthStart = (date: Date, offset = 0) =>
+  new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + offset, 1));
 
 const buildCalendarCells = (monthCursor: Date): CalendarCell[] => {
-  const monthStart = new Date(monthCursor.getFullYear(), monthCursor.getMonth(), 1);
-  const firstWeekday = (monthStart.getDay() + 6) % 7;
-  const gridStart = new Date(
-    monthCursor.getFullYear(),
-    monthCursor.getMonth(),
-    1 - firstWeekday,
-  );
+  const monthStart = calendarMonthStart(monthCursor);
+  const firstWeekday = (monthStart.getUTCDay() + 6) % 7;
   return Array.from({ length: 42 }, (_, index) => {
-    const current = new Date(gridStart);
-    current.setDate(gridStart.getDate() + index);
+    const current = new Date(Date.UTC(monthCursor.getUTCFullYear(), monthCursor.getUTCMonth(), 1 - firstWeekday + index));
     return {
-      key: toDateKey(current),
-      day: current.getDate(),
-      inCurrentMonth: current.getMonth() === monthCursor.getMonth(),
+      key: current.toISOString().slice(0, 10),
+      day: current.getUTCDate(),
+      inCurrentMonth: current.getUTCMonth() === monthCursor.getUTCMonth(),
     };
   });
-};
-
-const buildDeadlineIso = (dateKey: string | null, time: string) => {
-  if (!dateKey) {
-    return null;
-  }
-  const [year, month, day] = dateKey.split("-").map(Number);
-  const [hour, minute] = time.split(":").map(Number);
-  const localDate = new Date(year, (month || 1) - 1, day || 1, hour || 0, minute || 0, 0, 0);
-  if (Number.isNaN(localDate.valueOf())) {
-    return null;
-  }
-  return localDate.toISOString();
 };
 
 export const TasksPanel = ({ session, fullHeight = false, fontScale, refreshVersion, onTasksViewed }: TasksPanelProps) => {
@@ -194,7 +158,7 @@ export const TasksPanel = ({ session, fullHeight = false, fontScale, refreshVers
   const [pendingDeadlineDate, setPendingDeadlineDate] = useState<string | null>(null);
   const [deadlineTime, setDeadlineTime] = useState("09:00");
   const [showCalendar, setShowCalendar] = useState(false);
-  const [calendarMonthCursor, setCalendarMonthCursor] = useState(() => new Date());
+  const [calendarMonthCursor, setCalendarMonthCursor] = useState(taskMoscowDate);
   const [showAssigneeDropdown, setShowAssigneeDropdown] = useState(false);
   const [showTimeDropdown, setShowTimeDropdown] = useState(false);
   const [requiresPhotoConfirmation, setRequiresPhotoConfirmation] = useState(false);
@@ -342,7 +306,7 @@ export const TasksPanel = ({ session, fullHeight = false, fontScale, refreshVers
       setSavingTask(true);
       const deadlineAt = resolveTaskDeadlineAtSubmission(
         deadlineNow,
-        buildDeadlineIso(deadlineDate, deadlineTime),
+        deadlineDate ? `${deadlineDate}T${deadlineTime}` : null,
       );
       const created = await tasksApi.create(
         session.token,
@@ -502,7 +466,7 @@ export const TasksPanel = ({ session, fullHeight = false, fontScale, refreshVers
                 const next = !current;
                 if (next) {
                   setPendingDeadlineDate(deadlineNow ? null : deadlineDate);
-                  if (deadlineNow) setCalendarMonthCursor(new Date());
+                  if (deadlineNow || !deadlineDate) setCalendarMonthCursor(taskMoscowDate());
                 } else {
                   setPendingDeadlineDate(null);
                 }
@@ -519,7 +483,7 @@ export const TasksPanel = ({ session, fullHeight = false, fontScale, refreshVers
           </Pressable>
         </View>
         <View style={[styles.selectorGroup, styles.selectorHalf]}>
-          <Text style={styles.selectorLabel}>Время</Text>
+          <Text style={styles.selectorLabel}>Время (МСК)</Text>
           <Pressable
             style={[styles.dropdownTrigger, deadlineNow && styles.dropdownTriggerDisabled]}
             disabled={deadlineNow}
@@ -542,7 +506,7 @@ export const TasksPanel = ({ session, fullHeight = false, fontScale, refreshVers
               style={styles.calendarNavButton}
               onPress={() =>
                 setCalendarMonthCursor(
-                  (current) => new Date(current.getFullYear(), current.getMonth() - 1, 1),
+                  (current) => calendarMonthStart(current, -1),
                 )
               }
             >
@@ -553,7 +517,7 @@ export const TasksPanel = ({ session, fullHeight = false, fontScale, refreshVers
               style={styles.calendarNavButton}
               onPress={() =>
                 setCalendarMonthCursor(
-                  (current) => new Date(current.getFullYear(), current.getMonth() + 1, 1),
+                  (current) => calendarMonthStart(current, 1),
                 )
               }
             >
@@ -699,7 +663,7 @@ export const TasksPanel = ({ session, fullHeight = false, fontScale, refreshVers
     const meta = [
       !canManage && task.createdByDisplayName ? `От: ${task.createdByDisplayName}` : "",
       reviewLabel(task),
-      task.completedAt ? `Выполнена ${formatDate(task.completedAt)}` : "",
+      task.completedAt ? `Выполнена ${formatTaskDateTime(task.completedAt)} МСК` : "",
     ].filter(Boolean);
     return (
       <View style={styles.taskBody}>

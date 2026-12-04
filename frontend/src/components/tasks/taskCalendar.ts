@@ -1,16 +1,13 @@
+import { taskMoscowDate, taskMoscowDayStart } from '../../../../shared/task-deadline.ts';
 import type { PlannedTask, Task } from '../../types/models';
 
 export type CalendarStatus = 'done' | 'missed' | 'planned';
 export type WeekCell = { deadline: number; task?: Task; status: CalendarStatus };
 type WeekRow = { id: string; title: string; cells: WeekCell[][] };
 
-const localDay = (date: Date, offset = 0) =>
-  new Date(date.getFullYear(), date.getMonth(), date.getDate() + offset);
-
 export const weekDays = (now: number) => {
-  const today = new Date(now);
-  const mondayOffset = (today.getDay() + 6) % 7;
-  return Array.from({ length: 8 }, (_, i) => localDay(today, i - mondayOffset));
+  const mondayOffset = (taskMoscowDate(now).getUTCDay() + 6) % 7;
+  return Array.from({ length: 8 }, (_, i) => new Date(taskMoscowDayStart(now, i - mondayOffset)));
 };
 
 const deadlineOf = (task: Task) => Date.parse(task.deadlineAt ?? '');
@@ -18,8 +15,8 @@ export const taskCalendarStatus = (task: Task, now: number): CalendarStatus =>
   task.status === 'done' ? 'done' : deadlineOf(task) <= now ? 'missed' : 'planned';
 
 export const todayTasks = (tasks: Task[], now: number) => {
-  const start = +localDay(new Date(now));
-  const end = +localDay(new Date(now), 1);
+  const start = taskMoscowDayStart(now);
+  const end = taskMoscowDayStart(now, 1);
   const oneOff: Task[] = [];
   const overdue: Task[] = [];
   const awaitingReview: Task[] = [];
@@ -28,7 +25,7 @@ export const todayTasks = (tasks: Task[], now: number) => {
     const deadline = deadlineOf(task);
     const completed = Date.parse(task.completedAt ?? '');
     if (deadline >= start && deadline < end) {
-      const hour = new Date(deadline).getHours();
+      const hour = taskMoscowDate(deadline).getUTCHours();
       if (task.seriesId) regular[hour < 12 ? 0 : hour < 18 ? 1 : 2].push(task);
       else oneOff.push(task);
     } else if (task.photoReviewStatus === 'pending') {
@@ -101,8 +98,8 @@ export const weekTasks = (tasks: Task[], planned: PlannedTask[], now: number) =>
   }
   const orderedRows = [...rows.values()].map((row) => {
     const times = row.cells.flat().map(({ deadline }) => {
-      const date = new Date(deadline);
-      return date.getHours() * 60 + date.getMinutes();
+      const date = taskMoscowDate(deadline);
+      return date.getUTCHours() * 60 + date.getUTCMinutes();
     });
     return { row, time: Math.min(...times) };
   }).sort((a, b) => a.time - b.time || a.row.title.localeCompare(b.row.title, 'ru'));

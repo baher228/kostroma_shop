@@ -356,6 +356,7 @@ export type TaskSeries = {
   assigneeIds: string[];
   repeat: TaskRepeat;
   weekdays?: number[] | null;
+  utcOffsetMinutes?: number | null;
   nextDeadlineAt: string;
   active: boolean;
   createdAt: string;

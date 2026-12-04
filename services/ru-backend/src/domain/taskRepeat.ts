@@ -13,8 +13,9 @@ export const TASK_REPEATS = ['daily', 'every_2_days', 'weekly', 'weekdays', ...T
 
 export type TaskRepeat = (typeof TASK_REPEATS)[number];
 
-// weekdays use JS getDay() numbering (0 = Sunday) in the manager's local time, which is
-// utcOffsetMinutes east of UTC.
+export const TASK_MOSCOW_OFFSET_MINUTES = 180;
+
+// New weekday sets use Moscow time (Sunday = 0). Older sets retain the offset saved at creation.
 export type TaskRepeatSchedule = {
   weekdays: number[] | null;
   utcOffsetMinutes: number | null;

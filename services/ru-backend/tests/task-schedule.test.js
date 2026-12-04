@@ -8,8 +8,10 @@ const { signSessionToken } = require('../dist/auth/auth');
 const { personalDb } = require('../dist/db/personalDb');
 const { projectTaskSchedule } = require('../dist/domain/taskSchedule');
 const { registerTaskRoutes } = require('../dist/routes/taskRoutes');
+const { createTaskSchema } = require('../dist/http/validation');
+const { createManagedTask } = require('../dist/services/taskService');
 
-test('Schedule follows weekday selection with the manager’s offset and skips elapsed dates', () => {
+test('Schedule follows Moscow weekdays and skips elapsed dates', () => {
   const [first, second] = projectTaskSchedule([{
     id: 'series', title: 'Opening', repeat: 'weekdays', weekdays: [1, 4],
     utcOffsetMinutes: 180, nextDeadlineAt: '2026-11-22T22:00:00Z',
@@ -26,15 +28,14 @@ test('The schedule endpoint returns future slots only for the signed-in tablet a
     await db.close();
   });
 
-  await db.exec(`
-    CREATE TABLE users (id text, username text, first_name text, last_name text, role text, password_hash text, shop_id text);
-    INSERT INTO users VALUES ('tablet-a','tablet-a','Tablet','A','store_tablet','unused','shop-a');
-    CREATE TABLE tasks (id text);
-  `);
-  for (const migration of ['014_task_series.sql', '015_task_instruction_photos.sql', '016_task_series_weekday_repeats.sql', '017_task_series_weekday_sets.sql']) {
+  for (const migration of ['001_personal_schema.sql', '004_worker_checkin_events.sql', '005_fob_qr_checkin.sql',
+    '007_task_photo_review.sql', '013_task_groups.sql', '014_task_series.sql', '015_task_instruction_photos.sql',
+    '016_task_series_weekday_repeats.sql', '017_task_series_weekday_sets.sql']) {
     await db.exec(readFileSync(join(__dirname, '..', 'migrations', migration), 'utf8'));
   }
   await db.exec(`
+    INSERT INTO users (id, username, first_name, last_name, role, password_hash, shop_id)
+      VALUES ('tablet-a','tablet-a','Tablet','A','store_tablet','unused','shop-a');
     INSERT INTO task_series (id,title,assignee_ids,created_by_id,created_by_display_name,repeat,next_deadline_at,active) VALUES
       ('shared','Shared duty',ARRAY['tablet-a','tablet-b'],'manager','Manager','daily',NOW()+INTERVAL '1 day',TRUE),
       ('other','Other store',ARRAY['tablet-b'],'manager','Manager','daily',NOW()+INTERVAL '1 day',TRUE),
@@ -57,4 +58,20 @@ test('The schedule endpoint returns future slots only for the signed-in tablet a
   assert.deepEqual([...new Set(occurrences.map(({ seriesId }) => seriesId))], ['shared']);
   assert.ok(occurrences.every(({ deadlineAt }) => Date.parse(deadlineAt) > Date.now()));
   assert.deepEqual(Object.keys(occurrences[0]).sort(), ['deadlineAt', 'seriesId', 'title']);
+
+  await t.test('New weekday repeats stay at Moscow midnight even when an older client sends another offset', async () => {
+    const manager = { id: 'u_manager_01', fullName: 'Main Manager' };
+    const deadlineAt = '2026-12-06T21:15:00.000Z'; // Monday 00:15 MSK, Sunday UTC
+    const [task] = await createManagedTask(manager, createTaskSchema.parse({
+      title: 'Opening', assigneeId: 'tablet-a', deadlineAt,
+      repeat: 'weekdays', repeatWeekdays: [1, 2], repeatUtcOffsetMinutes: 0,
+    }));
+    const { rows } = await db.query('SELECT utc_offset_minutes, next_deadline_at FROM task_series WHERE id = $1', [task.seriesId]);
+    assert.equal(task.deadlineAt, deadlineAt);
+    assert.equal(rows[0].utc_offset_minutes, 180);
+    assert.equal(rows[0].next_deadline_at.toISOString(), '2026-12-07T21:15:00.000Z'); // Tuesday 00:15 MSK
+    assert.ok(createTaskSchema.safeParse({
+      title: 'Opening', assigneeId: 'tablet-a', deadlineAt, repeat: 'weekdays', repeatWeekdays: [2],
+    }).success);
+  });
 });

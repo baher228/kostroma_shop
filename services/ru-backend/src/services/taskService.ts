@@ -13,7 +13,7 @@ import {
 import { SessionUser, Task } from '../domain/types';
 import { createTaskSeries } from '../repositories/taskSeriesRepository';
 import { findTaskInstructionPhoto, saveTaskInstructionPhoto } from '../repositories/taskInstructionPhotoRepository';
-import { nextTaskDeadline } from '../domain/taskRepeat';
+import { nextTaskDeadline, TASK_MOSCOW_OFFSET_MINUTES } from '../domain/taskRepeat';
 import { findStoreTabletById } from '../repositories/userRepository';
 import { createTaskSchema, reviewTaskPhotoSchema, updateTaskStatusSchema, uploadTaskPhotoSchema } from '../http/validation';
 import { deleteTaskPhotoFile, readTaskPhoto, saveTaskPhoto } from './taskPhotoStorageService';
@@ -41,7 +41,7 @@ export const createManagedTask = async (
     : null;
   const repeat = payload.repeat;
   const schedule = repeat === 'weekdays'
-    ? { weekdays: [...new Set(payload.repeatWeekdays ?? [])].sort((a, b) => a - b), utcOffsetMinutes: payload.repeatUtcOffsetMinutes ?? 0 }
+    ? { weekdays: [...new Set(payload.repeatWeekdays ?? [])].sort((a, b) => a - b), utcOffsetMinutes: TASK_MOSCOW_OFFSET_MINUTES }
     : { weekdays: null, utcOffsetMinutes: null };
   const series = repeat !== 'none' && payload.deadlineAt
     ? await createTaskSeries({

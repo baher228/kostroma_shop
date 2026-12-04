@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { todayTasks, weekTasks } from '../frontend/src/components/tasks/taskCalendar.ts';
 
-process.env.TZ = 'Europe/Moscow';
+process.env.TZ = 'America/Los_Angeles';
 const now = Date.parse('2026-11-26T13:00:00+03:00');
 const task = (id, deadlineAt, overrides = {}) => ({
   id, title: id, seriesId: null, deadlineAt, status: 'open',
@@ -11,7 +11,7 @@ const task = (id, deadlineAt, overrides = {}) => ({
 const local = (day, time = '12:00') => `2026-11-${day}T${time}:00+03:00`;
 const routine = (id, day, time, rest) => task(id, local(day, time), { seriesId: 'routine', ...rest });
 
-test('Today separates routine by local time and keeps older overdue and unscheduled tasks reachable', () => {
+test('Today groups by Moscow time and keeps older overdue and unscheduled tasks reachable', () => {
   const data = todayTasks([
     routine('morning', 26, '08:00', { status: 'done', completedAt: local(26, '07:59') }),
     routine('day', 26, '12:00'),
@@ -44,7 +44,8 @@ test('Week combines real occurrences and forecast without duplicates and calcula
     { seriesId: 'routine', title: 'Duty', deadlineAt: local(22, '21:00') },
     { seriesId: 'only-forecast', title: 'Saturday duty', deadlineAt: local(28) },
   ], now);
-  assert.deepEqual(data.days.map(d => d.getDate()), [23, 24, 25, 26, 27, 28, 29]);
+  assert.equal(data.days[0].toISOString(), '2026-11-22T21:00:00.000Z');
+  assert.equal(data.days[6].toISOString(), '2026-11-28T21:00:00.000Z');
   assert.equal(data.todayIndex, 3);
   assert.equal(data.onTimePercent, 33);
   const row = data.rows.find(row => row.id === 'routine');
@@ -70,14 +71,14 @@ test('A late photo for a previous week stays accessible from Today until reviewe
   assert.deepEqual(todayTasks([approved], now).awaitingReview, []);
 });
 
-test('Week uses local midnight through a DST change and omits percentages on empty data', () => {
+test('Week uses Moscow midnight through a DST change abroad and omits percentages on empty data', () => {
   const previousZone = process.env.TZ;
   process.env.TZ = 'Europe/Berlin';
   try {
     const spring = Date.parse('2026-03-29T17:00:00+02:00');
-    const result = weekTasks([task('sunday', '2026-03-29T23:59:00+02:00'), task('monday', '2026-03-30T00:00:00+02:00')], [], spring);
+    const result = weekTasks([task('sunday', '2026-03-29T20:59:00Z'), task('monday', '2026-03-29T21:00:00Z')], [], spring);
     assert.equal(result.todayIndex, 6);
-    assert.equal(result.days[0].getDate(), 23);
+    assert.equal(result.days[0].toISOString(), '2026-03-22T21:00:00.000Z');
     assert.deepEqual(result.oneOff.map(({ task }) => task.id), ['sunday']);
     assert.deepEqual(result.later.map(({ id }) => id), ['monday']);
     assert.equal(result.onTimePercent, null);

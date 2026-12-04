@@ -350,6 +350,8 @@ export type TaskWeekdayRepeat =
 
 export type TaskRepeat = 'daily' | 'every_2_days' | 'weekly' | 'weekdays' | TaskWeekdayRepeat;
 
+export type TaskEditInput = { title?: string; deadlineAt?: string | null };
+
 export type TaskSeries = {
   id: string;
   title: string;

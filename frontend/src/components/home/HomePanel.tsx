@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { tasksApi } from '../../api/tasks';
-import { Session, Task } from '../../types/models';
+import { Session } from '../../types/models';
+import { useHomeTasks } from '../../hooks/useHomeTasks';
 import { AppIcon } from './AppIcon';
 import { greetingFor, HomeSection, HomeSectionGroup, HomeSectionKey } from './sections';
 import { homeTheme as t, initialsOf } from './theme';
+import { RecurringTasksPanel } from './RecurringTasksPanel';
 
 type HomePanelProps = {
   session: Session;
@@ -29,22 +30,9 @@ export const HomePanel = ({
   onSearchProducts,
   onOpenMore,
 }: HomePanelProps) => {
-  const [tasks, setTasks] = useState<Task[]>([]);
+  const { tasks, loading: tasksLoading, error: tasksError, now, reload: reloadTasks } = useHomeTasks(session.token, refreshKey);
   const [search, setSearch] = useState('');
   const fs = (size: number) => Math.round(size * fontScale);
-
-  useEffect(() => {
-    let active = true;
-    tasksApi
-      .list(session.token)
-      .then((nextTasks) => {
-        if (active) setTasks(nextTasks);
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, [session.token, refreshKey]);
 
   const openTaskCount = useMemo(() => tasks.filter((task) => task.status === 'open').length, [tasks]);
   const normalizedSearch = search.trim().toLocaleLowerCase('ru');
@@ -121,6 +109,19 @@ export const HomePanel = ({
             <Text style={[styles.bannerButtonText, { fontSize: fs(17) }]}>Обновить</Text>
           </Pressable>
         </View>
+      )}
+
+      {!normalizedSearch && session.user.role === 'store_tablet' && (
+        <RecurringTasksPanel
+          tasks={tasks}
+          assigneeId={session.user.id}
+          now={now}
+          fontScale={fontScale}
+          loading={tasksLoading}
+          error={tasksError}
+          onRetry={reloadTasks}
+          onOpenTasks={() => onOpenSection('tasks')}
+        />
       )}
 
       {normalizedSearch ? (

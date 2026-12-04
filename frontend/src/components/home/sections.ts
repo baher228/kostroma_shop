@@ -91,11 +91,3 @@ export const moveSection = (groups: HomeSectionGroup[], key: string, direction: 
   });
   return next.flat();
 };
-
-export const greetingFor = (date: Date): string => {
-  const hour = date.getHours();
-  if (hour < 5) return 'Доброй ночи';
-  if (hour < 12) return 'Доброе утро';
-  if (hour < 18) return 'Добрый день';
-  return 'Добрый вечер';
-};

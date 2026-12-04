@@ -28,7 +28,7 @@ import { FobScannerPanel } from '../components/FobScannerPanel';
 import { useAppUpdate } from '../hooks/useAppUpdate';
 import { useBlockAutoAppUpdate } from '../hooks/useAutoAppUpdate';
 import { useHomePreferences } from '../hooks/useHomePreferences';
-import { AppIcon } from '../components/home/AppIcon';
+import { SectionHeader } from '../components/home/SectionHeader';
 import { HomePanel } from '../components/home/HomePanel';
 import { MorePanel } from '../components/home/MorePanel';
 import { applySectionOrder, buildHomeGroups } from '../components/home/sections';
@@ -1650,7 +1650,6 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
             setQuery(nextQuery);
             setActiveTab('stock');
           }}
-          onOpenMore={() => setActiveTab('more')}
         />
       );
     }
@@ -1769,17 +1768,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
       <StatusBar style="dark" />
 
       {activeTab !== 'home' && activeTab !== 'more' && (
-        <View style={styles.sectionHeader}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="На главную"
-            style={styles.sectionBackButton}
-            onPress={() => setActiveTab('home')}
-          >
-            <AppIcon name="chevronLeft" size={24} color={homeTheme.text} />
-          </Pressable>
-          <Text style={[styles.sectionTitle, { fontSize: Math.round(22 * fontScale) }]} numberOfLines={1}>{sectionLabel}</Text>
-        </View>
+        <SectionHeader title={sectionLabel} fontScale={fontScale} onBack={() => setActiveTab('home')} />
       )}
 
       <View style={styles.contentWrap}>{renderContent()}</View>
@@ -2717,28 +2706,6 @@ const styles = StyleSheet.create({
     height: 9,
     borderRadius: 5,
     backgroundColor: '#d4382f',
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 2,
-    marginBottom: 8,
-  },
-  sectionBackButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: homeTheme.card,
-    borderWidth: 1,
-    borderColor: homeTheme.border,
-  },
-  sectionTitle: {
-    flex: 1,
-    fontWeight: '800',
-    color: homeTheme.text,
   },
   searchChip: {
     alignSelf: 'flex-start',

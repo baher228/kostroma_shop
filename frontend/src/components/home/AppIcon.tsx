@@ -15,6 +15,7 @@ export type AppIconName =
   | 'mic'
   | 'menu'
   | 'search'
+  | 'close'
   | 'chevronRight'
   | 'chevronLeft'
   | 'chevronUp'
@@ -48,6 +49,7 @@ const PATHS: Record<AppIconName, string[]> = {
   mic: ['M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z', 'M19 10v2a7 7 0 0 1-14 0v-2', 'M12 19v3'],
   menu: ['M4 6h16', 'M4 12h16', 'M4 18h16'],
   search: ['m21 21-4.3-4.3'],
+  close: ['m6 6 12 12', 'M18 6 6 18'],
   chevronRight: ['m9 18 6-6-6-6'],
   chevronLeft: ['m15 18-6-6 6-6'],
   chevronUp: ['m18 15-6-6-6 6'],

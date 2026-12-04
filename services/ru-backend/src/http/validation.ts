@@ -118,7 +118,7 @@ export const createTaskSchema = z
   .refine((payload) => payload.repeat === 'none' || Boolean(payload.deadlineAt), {
     message: 'A repeating task needs a deadline.',
   })
-  .refine((payload) => payload.repeat !== 'weekdays' || Boolean(payload.repeatWeekdays?.length && payload.repeatUtcOffsetMinutes !== undefined), {
+  .refine((payload) => payload.repeat !== 'weekdays' || Boolean(payload.repeatWeekdays?.length), {
     message: 'Choose at least one weekday.',
   });
 

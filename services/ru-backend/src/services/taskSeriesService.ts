@@ -1,11 +1,15 @@
 import { Task } from '../domain/types';
 import { dueTaskOccurrence } from '../domain/taskRepeat';
+import { projectTaskSchedule } from '../domain/taskSchedule';
 import { createTask } from '../repositories/taskRepository';
-import { advanceTaskSeries, listActiveTaskSeries, stopTaskSeries } from '../repositories/taskSeriesRepository';
+import { advanceTaskSeries, listActiveTaskSeries, listActiveTaskSeriesForAssignee, stopTaskSeries } from '../repositories/taskSeriesRepository';
 import { findStoreTabletById } from '../repositories/userRepository';
 import { notifyTaskAssigneeOfNewTask } from './notificationService';
 
 export const getActiveTaskSeries = () => listActiveTaskSeries();
+
+export const getTaskScheduleForAssignee = async (assigneeId: string) =>
+  projectTaskSchedule(await listActiveTaskSeriesForAssignee(assigneeId), Date.now());
 
 export const stopManagedTaskSeries = (seriesId: string) => stopTaskSeries(seriesId);
 

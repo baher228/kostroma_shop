@@ -1,3 +1,5 @@
+import { taskMoscowDate, taskMoscowDayStart } from './task-deadline.ts';
+
 export type TimelineTask = {
   status: 'open' | 'done';
   deadlineAt: string | null;
@@ -70,22 +72,17 @@ export const taskDueLabel = (task: TimelineTask, now: number): string => {
 
 const pad = (value: number) => String(value).padStart(2, '0');
 
-const startOfLocalDay = (time: number) => {
-  const date = new Date(time);
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-};
-
 export const taskTimeParts = (iso: string | null, now: number): { time: string; day: string } => {
   const time = timeOf(iso);
   if (time === null) return { time: '—', day: 'без срока' };
-  const date = new Date(time);
-  const dayDiff = Math.round((startOfLocalDay(time) - startOfLocalDay(now)) / DAY_MS);
+  const date = taskMoscowDate(time);
+  const dayDiff = (taskMoscowDayStart(time) - taskMoscowDayStart(now)) / DAY_MS;
   const day = dayDiff === 0
     ? 'сегодня'
     : dayDiff === 1
       ? 'завтра'
       : dayDiff === -1
         ? 'вчера'
-        : `${pad(date.getDate())}.${pad(date.getMonth() + 1)}`;
-  return { time: `${pad(date.getHours())}:${pad(date.getMinutes())}`, day };
+        : `${pad(date.getUTCDate())}.${pad(date.getUTCMonth() + 1)}`;
+  return { time: `${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}`, day };
 };

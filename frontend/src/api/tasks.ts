@@ -1,4 +1,4 @@
-import { StoreTablet, Task, TaskStatus } from '../types/models';
+import { PlannedTask, StoreTablet, Task, TaskStatus } from '../types/models';
 import { request } from './http';
 
 type TasksResponse = { tasks: Task[] };
@@ -9,6 +9,10 @@ export const tasksApi = {
   list: async (token: string): Promise<Task[]> => {
     const result = await request<TasksResponse>('/api/tasks', { token });
     return result.tasks;
+  },
+  schedule: async (token: string): Promise<PlannedTask[]> => {
+    const result = await request<{ occurrences: PlannedTask[] }>('/api/task-schedule', { token });
+    return result.occurrences;
   },
   listStoreTablets: async (token: string): Promise<StoreTablet[]> => {
     const result = await request<StoreTabletsResponse>('/api/store-tablets', { token });

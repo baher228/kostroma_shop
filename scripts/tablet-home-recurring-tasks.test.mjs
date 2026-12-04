@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { recurringTasksToday } from '../frontend/src/components/home/recurringTasksToday.ts';
 
-const iso = (day, hour = 12, minute = 0) => new Date(2026, 11, day, hour, minute).toISOString();
+const iso = (day, hour = 12, minute = 0) => new Date(Date.UTC(2026, 11, day, hour - 3, minute)).toISOString();
 const task = (id, overrides = {}) => ({
   id, title: id, assigneeId: 'tablet-1', seriesId: 'daily-series', status: 'open',
   deadlineAt: iso(4), completedAt: null, ...overrides,
@@ -48,9 +48,9 @@ test('midnight starts a new day and excludes the next midnight', () => {
   assert.deepEqual(ids(recurringTasksToday(tasks, 'tablet-1', Date.parse(iso(5, 0))).today), ['next-midnight']);
 });
 
-test('calendar day uses the tablet’s local timezone, including UTC dates on the previous day', (t) => {
+test('calendar day uses Moscow time even when the tablet is in a different zone', (t) => {
   const previousTimezone = process.env.TZ;
-  process.env.TZ = 'Europe/Moscow';
+  process.env.TZ = 'Asia/Dubai';
   t.after(() => {
     if (previousTimezone === undefined) delete process.env.TZ;
     else process.env.TZ = previousTimezone;
@@ -63,7 +63,7 @@ test('calendar day uses the tablet’s local timezone, including UTC dates on th
   assert.deepEqual(ids(recurringTasksToday(tasks, 'tablet-1', Date.parse('2026-12-04T08:00:00Z')).today), ['local-midnight']);
 });
 
-test('a daylight-saving transition does not include the next calendar day', (t) => {
+test('a daylight-saving transition abroad does not change the Moscow day boundaries', (t) => {
   const previousTimezone = process.env.TZ;
   process.env.TZ = 'America/New_York';
   t.after(() => {
@@ -71,11 +71,11 @@ test('a daylight-saving transition does not include the next calendar day', (t) 
     else process.env.TZ = previousTimezone;
   });
   const tasks = [
-    task('start', { deadlineAt: new Date(2026, 2, 8, 0).toISOString() }),
-    task('end', { deadlineAt: new Date(2026, 2, 8, 23, 59).toISOString() }),
-    task('tomorrow', { deadlineAt: new Date(2026, 2, 9, 0).toISOString() }),
+    task('start', { deadlineAt: '2026-03-07T21:00:00Z' }),
+    task('end', { deadlineAt: '2026-03-08T20:59:00Z' }),
+    task('tomorrow', { deadlineAt: '2026-03-08T21:00:00Z' }),
   ];
-  assert.deepEqual(ids(recurringTasksToday(tasks, 'tablet-1', new Date(2026, 2, 8, 12).getTime()).today), ['start', 'end']);
+  assert.deepEqual(ids(recurringTasksToday(tasks, 'tablet-1', Date.parse('2026-03-08T20:59:59Z')).today), ['start', 'end']);
 });
 
 test('empty lists and malformed or missing deadlines produce no scheduled tasks', () => {

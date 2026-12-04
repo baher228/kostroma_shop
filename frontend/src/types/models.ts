@@ -98,6 +98,7 @@ export type TableColumn = {
 
 export type TaskStatus = 'open' | 'done';
 export type TaskPhotoReviewStatus = 'none' | 'pending' | 'approved' | 'declined';
+export type PlannedTask = { seriesId: string; title: string; deadlineAt: string };
 
 export type Task = {
   id: string;

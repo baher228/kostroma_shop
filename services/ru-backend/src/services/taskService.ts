@@ -13,7 +13,7 @@ import {
 import { SessionUser, Task } from '../domain/types';
 import { createTaskSeries } from '../repositories/taskSeriesRepository';
 import { findTaskInstructionPhoto, saveTaskInstructionPhoto } from '../repositories/taskInstructionPhotoRepository';
-import { nextTaskDeadline } from '../domain/taskRepeat';
+import { nextTaskDeadline, taskWeekdaySchedule } from '../domain/taskRepeat';
 import { findStoreTabletById } from '../repositories/userRepository';
 import { createTaskSchema, reviewTaskPhotoSchema, updateTaskStatusSchema, uploadTaskPhotoSchema } from '../http/validation';
 import { deleteTaskPhotoFile, readTaskPhoto, saveTaskPhoto } from './taskPhotoStorageService';
@@ -40,11 +40,13 @@ export const createManagedTask = async (
     ? await saveTaskInstructionPhoto(payload.instructionPhotoDataUrl)
     : null;
   const repeat = payload.repeat;
-  const schedule = repeat === 'weekdays'
-    ? { weekdays: [...new Set(payload.repeatWeekdays ?? [])].sort((a, b) => a - b), utcOffsetMinutes: payload.repeatUtcOffsetMinutes ?? 0 }
-    : { weekdays: null, utcOffsetMinutes: null };
-  const series = repeat !== 'none' && payload.deadlineAt
-    ? await createTaskSeries({
+  let series: Awaited<ReturnType<typeof createTaskSeries>> | null = null;
+  if (repeat !== 'none' && payload.deadlineAt) {
+    const deadlineMs = Date.parse(payload.deadlineAt);
+    const schedule = repeat === 'weekdays'
+      ? taskWeekdaySchedule(deadlineMs, payload.repeatWeekdays ?? [], payload.repeatUtcOffsetMinutes)
+      : { weekdays: null, utcOffsetMinutes: null };
+    series = await createTaskSeries({
       title: payload.title,
       assigneeIds: assignees.map((assignee) => assignee!.id),
       createdById: manager.id,
@@ -52,10 +54,10 @@ export const createManagedTask = async (
       requiresPhotoConfirmation: payload.requiresPhotoConfirmation ?? false,
       repeat,
       ...schedule,
-      nextDeadlineAt: new Date(nextTaskDeadline(Date.parse(payload.deadlineAt), repeat, schedule)).toISOString(),
+      nextDeadlineAt: new Date(nextTaskDeadline(deadlineMs, repeat, schedule)).toISOString(),
       instructionPhotoId,
-    })
-    : null;
+    });
+  }
   const groupId = assignees.length > 1 ? `group_${Date.now()}_${Math.random().toString(36).slice(2, 8)}` : null;
   const tasks: Task[] = [];
   for (const assignee of assignees) {

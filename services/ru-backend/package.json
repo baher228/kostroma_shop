@@ -7,7 +7,7 @@
     "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
-    "test": "npm run build && node --test tests/run-tests.js",
+    "test": "npm run build && node --test tests/run-tests.js tests/task-schedule.test.js",
     "typecheck": "tsc --noEmit",
     "db:migrate": "ts-node src/db/migrate.ts"
   },

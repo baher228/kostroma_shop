@@ -1,9 +1,9 @@
+import { taskMoscowDayStart } from '../../../../shared/task-deadline.ts';
 import type { Task } from '../../types/models';
 
 export const recurringTasksToday = (tasks: Task[], assigneeId: string, now: number) => {
-  const date = new Date(now);
-  const start = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-  const end = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime();
+  const start = taskMoscowDayStart(now);
+  const end = taskMoscowDayStart(now, 1);
   const today = tasks
     .filter((task) => {
       const deadline = task.deadlineAt ? Date.parse(task.deadlineAt) : NaN;

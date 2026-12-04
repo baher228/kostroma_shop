@@ -1692,9 +1692,10 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
       return (
         <View style={styles.tabContentWrap}>
           <TasksPanel
-            key={taskNotificationVersion}
             session={session}
             fullHeight
+            fontScale={fontScale}
+            refreshVersion={taskNotificationVersion}
             onTasksViewed={markTasksViewed}
           />
         </View>

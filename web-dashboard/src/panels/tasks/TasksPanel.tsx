@@ -1,10 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
 import { Feedback, RefreshButton } from '../../components/ui';
-import { formatDateTime, messageOf } from '../../shared/format';
+import { messageOf } from '../../shared/format';
 import type { Session, Shop, StoreTablet, Task, TaskRepeat, TaskSeries, TaskWeekdayRepeat } from '../../types';
 import { groupTasksByUrgency, taskDueLabel, taskTimeParts } from '../../../../shared/task-timeline';
-import { resolveTaskDeadlineAtSubmission } from '../../../../shared/task-deadline';
+import {
+  alignTaskDeadlineToWeekdays, formatTaskDateTime, resolveTaskDeadlineAtSubmission,
+  TASK_MOSCOW_OFFSET_MINUTES, taskMoscowDate, taskWeekdaysInMoscow,
+} from '../../../../shared/task-deadline';
 
 const TASK_REPEAT_OPTIONS: { value: TaskRepeat; label: string }[] = [
   { value: 'daily', label: 'Каждый день' },
@@ -40,6 +43,16 @@ const repeatWeekdaySet = (repeat: TaskRepeat | 'none', weekdays: number[]) => {
   if (repeat === 'weekdays') return weekdays;
   const day = TASK_WEEKDAY_REPEAT_OPTIONS.find((option) => option.value === repeat)?.day;
   return day === undefined ? [] : [day];
+};
+
+const seriesRepeatLabel = (series: TaskSeries) => {
+  if (series.repeat === 'weekdays') {
+    return repeatLabel('weekdays', taskWeekdaysInMoscow(series.weekdays ?? [], series.nextDeadlineAt, series.utcOffsetMinutes ?? 0));
+  }
+  if (TASK_WEEKDAY_REPEAT_OPTIONS.some((option) => option.value === series.repeat)) {
+    return repeatLabel('weekdays', [taskMoscowDate(Date.parse(series.nextDeadlineAt)).getUTCDay()]);
+  }
+  return repeatLabel(series.repeat);
 };
 
 const statusLabel = (task: Task) => {
@@ -187,40 +200,24 @@ const TIME_OPTIONS = Array.from({ length: (24 * 60) / TIME_STEP_MINUTES }, (_, i
   return `${hour}:${minute}`;
 });
 
-const toDateKey = (date: Date) => {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
+const toDateKey = (date: Date) => date.toISOString().slice(0, 10);
 
 const dateFromKey = (key: string) => {
   const [year, month, day] = key.split('-').map(Number);
-  return new Date(year, (month || 1) - 1, day || 1);
+  return new Date(Date.UTC(year, month - 1, day));
 };
 
-// Moves a "YYYY-MM-DDTHH:mm" deadline forward to the nearest chosen weekday (keeping the time), never into the past.
-const alignDeadlineToRepeat = (deadlineAt: string, repeat: TaskRepeat | 'none', weekdays: number[]) => {
-  const days = new Set(repeatWeekdaySet(repeat, weekdays));
-  if (days.size === 0) return deadlineAt;
-  const time = deadlineAt.slice(11, 16) || '09:00';
-  const [hours, minutes] = time.split(':').map(Number);
-  const date = /^\d{4}-\d{2}-\d{2}/.test(deadlineAt) ? dateFromKey(deadlineAt.slice(0, 10)) : new Date();
-  date.setHours(hours, minutes, 0, 0);
-  for (let step = 0; step < 14 && (!days.has(date.getDay()) || date.getTime() <= Date.now()); step += 1) {
-    date.setDate(date.getDate() + 1);
-  }
-  return `${toDateKey(date)}T${time}`;
-};
+const alignDeadlineToRepeat = (deadlineAt: string, repeat: TaskRepeat | 'none', weekdays: number[]) =>
+  alignTaskDeadlineToWeekdays(deadlineAt, repeatWeekdaySet(repeat, weekdays));
 
-const monthStart = (date: Date) => new Date(date.getFullYear(), date.getMonth(), 1);
+const monthStart = (date: Date, offset = 0) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + offset, 1));
 
 const calendarDays = (month: Date) => {
   const first = monthStart(month);
-  const offset = (first.getDay() + 6) % 7;
+  const offset = (first.getUTCDay() + 6) % 7;
   return Array.from({ length: 42 }, (_, index) => {
-    const date = new Date(first.getFullYear(), first.getMonth(), index - offset + 1);
-    return { date, key: toDateKey(date), inCurrentMonth: date.getMonth() === first.getMonth() };
+    const date = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), index - offset + 1));
+    return { date, key: toDateKey(date), inCurrentMonth: date.getUTCMonth() === first.getUTCMonth() };
   });
 };
 
@@ -228,6 +225,7 @@ const dateLabel = (key: string) => dateFromKey(key).toLocaleDateString('ru-RU', 
   day: 'numeric',
   month: 'long',
   year: 'numeric',
+  timeZone: 'UTC',
 });
 
 const TimeCarousel = ({ value, onSelect }: { value: string; onSelect: (value: string) => void }) => {
@@ -281,7 +279,7 @@ const DeadlinePicker = ({ value, isNow, onChange, onSelectNow }: {
   const selectedTime = value.slice(11, 16) || '09:00';
   const selectedDate = /^\d{4}-\d{2}-\d{2}$/.test(selectedDateKey) ? dateFromKey(selectedDateKey) : null;
   const [open, setOpen] = useState<'date' | 'time' | null>(null);
-  const [month, setMonth] = useState(() => monthStart(selectedDate ?? new Date()));
+  const [month, setMonth] = useState(() => monthStart(selectedDate ?? taskMoscowDate()));
   const pickerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
@@ -322,7 +320,7 @@ const DeadlinePicker = ({ value, isNow, onChange, onSelectNow }: {
         aria-label="Выбрать дату дедлайна"
         aria-expanded={open === 'date'}
         onClick={() => {
-          if (open !== 'date') setMonth(monthStart(selectedDate ?? new Date()));
+          if (open !== 'date') setMonth(monthStart(selectedDate ?? taskMoscowDate()));
           setOpen((current) => current === 'date' ? null : 'date');
         }}
       >
@@ -332,9 +330,9 @@ const DeadlinePicker = ({ value, isNow, onChange, onSelectNow }: {
       {open === 'date' && (
         <section className="deadline-calendar" role="dialog" aria-label="Выбор даты дедлайна">
           <header className="deadline-calendar-header">
-            <button type="button" className="deadline-calendar-nav" aria-label="Предыдущий месяц" onClick={() => setMonth((current) => new Date(current.getFullYear(), current.getMonth() - 1, 1))}>‹</button>
-            <strong>{month.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}</strong>
-            <button type="button" className="deadline-calendar-nav" aria-label="Следующий месяц" onClick={() => setMonth((current) => new Date(current.getFullYear(), current.getMonth() + 1, 1))}>›</button>
+            <button type="button" className="deadline-calendar-nav" aria-label="Предыдущий месяц" onClick={() => setMonth((current) => monthStart(current, -1))}>‹</button>
+            <strong>{month.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric', timeZone: 'UTC' })}</strong>
+            <button type="button" className="deadline-calendar-nav" aria-label="Следующий месяц" onClick={() => setMonth((current) => monthStart(current, 1))}>›</button>
           </header>
           <div className="deadline-calendar-weekdays" aria-hidden="true">
             {WEEKDAYS.map((day) => <span key={day}>{day}</span>)}
@@ -344,12 +342,12 @@ const DeadlinePicker = ({ value, isNow, onChange, onSelectNow }: {
               <button
                 key={key}
                 type="button"
-                className={`deadline-calendar-day${inCurrentMonth ? '' : ' outside'}${key === selectedDateKey ? ' selected' : ''}${key === toDateKey(new Date()) ? ' today' : ''}`}
+                className={`deadline-calendar-day${inCurrentMonth ? '' : ' outside'}${key === selectedDateKey ? ' selected' : ''}${key === toDateKey(taskMoscowDate()) ? ' today' : ''}`}
                 aria-label={dateLabel(key)}
                 aria-pressed={key === selectedDateKey}
                 onClick={() => chooseDate(key)}
               >
-                {date.getDate()}
+                {date.getUTCDate()}
               </button>
             ))}
           </div>
@@ -749,15 +747,14 @@ export const TasksPanel = ({ session }: { session: Session }) => {
       setSaving(true);
       const scheduledDeadlineAt = form.deadlineAt ? alignDeadlineToRepeat(form.deadlineAt, form.repeat, form.repeatWeekdays) : null;
       const deadlineAt = resolveTaskDeadlineAtSubmission(deadlineNow, scheduledDeadlineAt);
-      const deadline = deadlineAt ? new Date(deadlineAt) : null;
       const createdTasks = await api.tasks.create(session.token, {
         title: form.title.trim(),
         assigneeIds,
         deadlineAt,
         requiresPhotoConfirmation: form.requiresPhotoConfirmation,
         repeat: form.repeat,
-        ...(form.repeat === 'weekdays' && deadline
-          ? { repeatWeekdays: form.repeatWeekdays, repeatUtcOffsetMinutes: -deadline.getTimezoneOffset() }
+        ...(form.repeat === 'weekdays'
+          ? { repeatWeekdays: form.repeatWeekdays, repeatUtcOffsetMinutes: TASK_MOSCOW_OFFSET_MINUTES }
           : {}),
         ...(form.instructionPhoto ? { instructionPhotoDataUrl: form.instructionPhoto } : {}),
       });
@@ -873,7 +870,7 @@ export const TasksPanel = ({ session }: { session: Session }) => {
               {overdueCount ? `${overdueCount} просрочено` : `${openCount} открыто`}
             </span>
           </div>
-          <p>Назначайте задачи планшетам магазинов и отслеживайте их выполнение.</p>
+          <p>Назначайте задачи планшетам магазинов и отслеживайте их выполнение. Все даты и время — московские (МСК).</p>
         </div>
         <RefreshButton onClick={load} />
       </header>
@@ -901,7 +898,7 @@ export const TasksPanel = ({ session }: { session: Session }) => {
           </div>
           <div className="task-deadline-row">
             <label className="task-field task-deadline-field">
-              <span>Дедлайн <small>{form.repeat === 'none' ? 'необязательно' : 'первой задачи'}</small></span>
+              <span>Дедлайн, МСК <small>{form.repeat === 'none' ? 'необязательно' : 'первой задачи'}</small></span>
               <DeadlinePicker
                 value={form.deadlineAt}
                 isNow={deadlineNow}
@@ -981,21 +978,21 @@ export const TasksPanel = ({ session }: { session: Session }) => {
                   const activeSeries = card.seriesId ? seriesById[card.seriesId] : undefined;
                   return (
                     <li key={card.key} className={`task-row task-row-${group.key}`} aria-busy={card.members.some((member) => pendingId === member.id)}>
-                      <div className="task-time" aria-label={card.deadlineAt ? `Дедлайн ${formatDateTime(card.deadlineAt)}` : 'Без дедлайна'}>
+                      <div className="task-time" aria-label={card.deadlineAt ? `Дедлайн ${formatTaskDateTime(card.deadlineAt)} МСК` : 'Без дедлайна'}>
                         <strong>{time.time}</strong>
                         <small>{time.day}</small>
                       </div>
                       <div className="task-row-body">
                         <div className="task-row-title">
                           {card.requiresPhotoConfirmation && <span className="task-badge">Фото</span>}
-                          {activeSeries && <span className="task-badge task-badge-repeat" title={`Следующая задача: ${formatDateTime(activeSeries.nextDeadlineAt)}`}>↻ {repeatLabel(activeSeries.repeat, activeSeries.weekdays)}</span>}
+                          {activeSeries && <span className="task-badge task-badge-repeat" title={`Следующая задача: ${formatTaskDateTime(activeSeries.nextDeadlineAt)} МСК`}>↻ {seriesRepeatLabel(activeSeries)}</span>}
                           <strong>{card.title}</strong>
                         </div>
                         {card.members[0].instructionPhotoUrl && <TaskInstructionPreview token={session.token} task={card.members[0]} />}
                         {single ? (
                           <div className="task-row-meta">
                             <span className="task-shop">{taskShopLabel(single, tabletsById, shopsById)}</span>
-                            {single.completedAt && <span>Выполнена {formatDateTime(single.completedAt)}</span>}
+                            {single.completedAt && <span>Выполнена {formatTaskDateTime(single.completedAt)} МСК</span>}
                             {single.photoConfirmationUrl && <TaskPhotoPreview token={session.token} task={single} />}
                           </div>
                         ) : (
@@ -1022,7 +1019,7 @@ export const TasksPanel = ({ session }: { session: Session }) => {
                                   <li key={member.id} className={`task-shop-line${member.status === 'done' ? ' done' : ''}`} aria-busy={pendingId === member.id}>
                                     <span className="task-shop">{taskShopLabel(member, tabletsById, shopsById)}</span>
                                     <span className="task-shop-status">
-                                      {member.status === 'done' && member.completedAt ? `Выполнена ${formatDateTime(member.completedAt)}` : statusLabel(member)}
+                                      {member.status === 'done' && member.completedAt ? `Выполнена ${formatTaskDateTime(member.completedAt)} МСК` : statusLabel(member)}
                                     </span>
                                     {member.photoConfirmationUrl && <TaskPhotoPreview token={session.token} task={member} />}
                                     <span className="actions">{renderActions(member, true)}</span>

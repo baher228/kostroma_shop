@@ -13,7 +13,7 @@ import {
   readTaskInstructionPhoto,
 } from '../services/taskService';
 import { notifyTaskAssigneeOfNewTask } from '../services/notificationService';
-import { getActiveTaskSeries, stopManagedTaskSeries } from '../services/taskSeriesService';
+import { getActiveTaskSeries, getTaskScheduleForAssignee, stopManagedTaskSeries } from '../services/taskSeriesService';
 import {
   createTaskSchema,
   idParamSchema,
@@ -54,6 +54,15 @@ export const registerTaskRoutes = (app: Express) => {
         return;
       }
       res.status(500).json({ message: 'Failed to create task.' });
+    }
+  });
+
+  app.get('/api/task-schedule', requireAuth, async (req: Request, res: Response) => {
+    try {
+      const { user } = req as AuthorizedRequest;
+      res.json({ occurrences: await getTaskScheduleForAssignee(user.id) });
+    } catch {
+      res.status(500).json({ message: 'Failed to load task schedule.' });
     }
   });
 

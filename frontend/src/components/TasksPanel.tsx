@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBlockAutoAppUpdate } from "../hooks/useAutoAppUpdate";
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   Image,
   Linking,
   Modal,
@@ -16,18 +17,23 @@ import {
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { tasksApi } from "../api/tasks";
 import { ruApiUrl } from "../api/http";
-import { Session, StoreTablet, Task, TaskStatus } from "../types/models";
+import { PlannedTask, Session, StoreTablet, Task, TaskStatus } from "../types/models";
 import {
   groupTasksByUrgency,
   TaskGroupKey,
   taskDueLabel,
+  taskGroupKey,
   taskTimeParts,
 } from "../../../shared/task-timeline";
-import { resolveTaskDeadlineAtSubmission } from "../../../shared/task-deadline";
+import { formatTaskDateTime, resolveTaskDeadlineAtSubmission, taskMoscowDate } from "../../../shared/task-deadline";
+import { TaskCalendar } from "./tasks/TaskCalendar";
+import type { TaskView } from "./tasks/TaskCalendar";
 
 type TasksPanelProps = {
   session: Session;
   fullHeight?: boolean;
+  fontScale: number;
+  refreshVersion: number;
   onTasksViewed?: (tasks: Task[]) => void;
 };
 
@@ -100,32 +106,12 @@ const TimeCarousel = ({
 const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : "Ошибка сервера.";
 
-const formatDate = (iso: string) => {
-  const date = new Date(iso);
-  if (Number.isNaN(date.valueOf())) {
-    return "";
-  }
-  return date.toLocaleString("ru-RU", {
-    day: "2-digit",
-    month: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-};
-
 const formatDateKey = (value: string) => {
   const [year, month, day] = value.split("-").map(Number);
   if (!year || !month || !day) {
     return "";
   }
   return `${String(day).padStart(2, "0")}.${String(month).padStart(2, "0")}.${year}`;
-};
-
-const toDateKey = (date: Date) => {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
 };
 
 const reviewLabel = (task: Task) => {
@@ -137,42 +123,28 @@ const reviewLabel = (task: Task) => {
 };
 
 const monthTitle = (date: Date) =>
-  date.toLocaleDateString("ru-RU", { month: "long", year: "numeric" });
+  date.toLocaleDateString("ru-RU", { month: "long", year: "numeric", timeZone: "UTC" });
+
+const calendarMonthStart = (date: Date, offset = 0) =>
+  new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + offset, 1));
 
 const buildCalendarCells = (monthCursor: Date): CalendarCell[] => {
-  const monthStart = new Date(monthCursor.getFullYear(), monthCursor.getMonth(), 1);
-  const firstWeekday = (monthStart.getDay() + 6) % 7;
-  const gridStart = new Date(
-    monthCursor.getFullYear(),
-    monthCursor.getMonth(),
-    1 - firstWeekday,
-  );
+  const monthStart = calendarMonthStart(monthCursor);
+  const firstWeekday = (monthStart.getUTCDay() + 6) % 7;
   return Array.from({ length: 42 }, (_, index) => {
-    const current = new Date(gridStart);
-    current.setDate(gridStart.getDate() + index);
+    const current = new Date(Date.UTC(monthCursor.getUTCFullYear(), monthCursor.getUTCMonth(), 1 - firstWeekday + index));
     return {
-      key: toDateKey(current),
-      day: current.getDate(),
-      inCurrentMonth: current.getMonth() === monthCursor.getMonth(),
+      key: current.toISOString().slice(0, 10),
+      day: current.getUTCDate(),
+      inCurrentMonth: current.getUTCMonth() === monthCursor.getUTCMonth(),
     };
   });
 };
 
-const buildDeadlineIso = (dateKey: string | null, time: string) => {
-  if (!dateKey) {
-    return null;
-  }
-  const [year, month, day] = dateKey.split("-").map(Number);
-  const [hour, minute] = time.split(":").map(Number);
-  const localDate = new Date(year, (month || 1) - 1, day || 1, hour || 0, minute || 0, 0, 0);
-  if (Number.isNaN(localDate.valueOf())) {
-    return null;
-  }
-  return localDate.toISOString();
-};
-
-export const TasksPanel = ({ session, fullHeight = false, onTasksViewed }: TasksPanelProps) => {
+export const TasksPanel = ({ session, fullHeight = false, fontScale, refreshVersion, onTasksViewed }: TasksPanelProps) => {
   const cameraRef = useRef<CameraView | null>(null);
+  const loadVersion = useRef(0);
+  const hasLoadedTasks = useRef(false);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [storeTablets, setStoreTablets] = useState<StoreTablet[]>([]);
@@ -186,22 +158,34 @@ export const TasksPanel = ({ session, fullHeight = false, onTasksViewed }: Tasks
   const [pendingDeadlineDate, setPendingDeadlineDate] = useState<string | null>(null);
   const [deadlineTime, setDeadlineTime] = useState("09:00");
   const [showCalendar, setShowCalendar] = useState(false);
-  const [calendarMonthCursor, setCalendarMonthCursor] = useState(() => new Date());
+  const [calendarMonthCursor, setCalendarMonthCursor] = useState(taskMoscowDate);
   const [showAssigneeDropdown, setShowAssigneeDropdown] = useState(false);
   const [showTimeDropdown, setShowTimeDropdown] = useState(false);
   const [requiresPhotoConfirmation, setRequiresPhotoConfirmation] = useState(false);
   const [instructionTask, setInstructionTask] = useState<Task | null>(null);
   const [pendingTaskIds, setPendingTaskIds] = useState<Record<string, boolean>>({});
   const [cameraTaskId, setCameraTaskId] = useState<string | null>(null);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [view, setView] = useState<TaskView>("today");
+  const [planned, setPlanned] = useState<PlannedTask[]>([]);
+  const [scheduleUnavailable, setScheduleUnavailable] = useState(false);
+  const [scheduleRefreshVersion, setScheduleRefreshVersion] = useState(0);
   useBlockAutoAppUpdate(
-    Boolean(title || cameraTaskId || instructionTask || deadlineDate) ||
+    Boolean(title || selectedTaskId || cameraTaskId || instructionTask || deadlineDate) ||
     deadlineNow || requiresPhotoConfirmation || showCalendar || savingTask || Object.values(pendingTaskIds).some(Boolean),
   );
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
+    const update = () => setNow(Date.now());
+    const timer = setInterval(update, 30_000);
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") update();
+    });
+    return () => {
+      clearInterval(timer);
+      subscription.remove();
+    };
   }, []);
 
   const canManage = session.user.role === "manager";
@@ -226,33 +210,84 @@ export const TasksPanel = ({ session, fullHeight = false, onTasksViewed }: Tasks
     setPendingDeadlineDate(null);
   };
 
-  const loadTasks = async () => {
+  const loadTasks = useCallback(async (quiet = false) => {
+    const version = ++loadVersion.current;
     try {
-      setLoading(true);
-      setError("");
+      if (!quiet) {
+        setLoading(true);
+        setError("");
+      }
       if (canManage) {
         const [nextTasks, nextStoreTablets] = await Promise.all([
           tasksApi.list(session.token),
           tasksApi.listStoreTablets(session.token),
         ]);
+        if (version !== loadVersion.current) return;
         setTasks(nextTasks);
         setStoreTablets(nextStoreTablets);
         setSelectedTabletId((current) => current || nextStoreTablets[0]?.id || "");
       } else {
         const nextTasks = await tasksApi.list(session.token);
+        if (version !== loadVersion.current) return;
         setTasks(nextTasks);
+        hasLoadedTasks.current = true;
         onTasksViewed?.(nextTasks);
       }
     } catch (loadError) {
-      setError(errorMessage(loadError));
+      if (version === loadVersion.current && !quiet) setError(errorMessage(loadError));
     } finally {
-      setLoading(false);
+      if (version === loadVersion.current) setLoading(false);
     }
-  };
+  }, [canManage, onTasksViewed, session.token]);
+
+  useEffect(() => () => { loadVersion.current += 1; }, [session.token]);
 
   useEffect(() => {
-    loadTasks();
-  }, [session.token, session.user.role]);
+    if (selectedTaskId) return;
+    void loadTasks(!canManage && hasLoadedTasks.current);
+    if (canManage) return;
+    const timer = setInterval(() => {
+      if (AppState.currentState === "active") void loadTasks(hasLoadedTasks.current);
+    }, 30_000);
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") void loadTasks(hasLoadedTasks.current);
+    });
+    return () => {
+      clearInterval(timer);
+      subscription.remove();
+    };
+  }, [canManage, loadTasks, refreshVersion, selectedTaskId]);
+
+  useEffect(() => {
+    if (canManage || view !== "week") return;
+    let active = true;
+    let version = 0;
+    const refresh = async () => {
+      const requested = ++version;
+      try {
+        const schedule = await tasksApi.schedule(session.token);
+        if (!active || requested !== version) return;
+        setPlanned(schedule);
+        setScheduleUnavailable(false);
+      } catch {
+        if (!active || requested !== version) return;
+        setPlanned([]);
+        setScheduleUnavailable(true);
+      }
+    };
+    void refresh();
+    const timer = setInterval(() => {
+      if (AppState.currentState === "active") void refresh();
+    }, 30_000);
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") void refresh();
+    });
+    return () => {
+      active = false;
+      clearInterval(timer);
+      subscription.remove();
+    };
+  }, [canManage, scheduleRefreshVersion, session.token, view]);
 
   const createTask = async () => {
     if (!canManage || savingTask) {
@@ -271,7 +306,7 @@ export const TasksPanel = ({ session, fullHeight = false, onTasksViewed }: Tasks
       setSavingTask(true);
       const deadlineAt = resolveTaskDeadlineAtSubmission(
         deadlineNow,
-        buildDeadlineIso(deadlineDate, deadlineTime),
+        deadlineDate ? `${deadlineDate}T${deadlineTime}` : null,
       );
       const created = await tasksApi.create(
         session.token,
@@ -302,8 +337,8 @@ export const TasksPanel = ({ session, fullHeight = false, onTasksViewed }: Tasks
       setTasks((current) => current.map((item) => (item.id === task.id ? updated : item)));
       setError("");
     } catch (updateError) {
-      setError(errorMessage(updateError));
       await loadTasks();
+      setError(errorMessage(updateError));
     } finally {
       setTaskPending(task.id, false);
     }
@@ -363,8 +398,8 @@ export const TasksPanel = ({ session, fullHeight = false, onTasksViewed }: Tasks
       setCameraTaskId(null);
       setError("");
     } catch (photoError) {
-      setError(errorMessage(photoError));
       await loadTasks();
+      setError(errorMessage(photoError));
     } finally {
       setTaskPending(task.id, false);
     }
@@ -431,7 +466,7 @@ export const TasksPanel = ({ session, fullHeight = false, onTasksViewed }: Tasks
                 const next = !current;
                 if (next) {
                   setPendingDeadlineDate(deadlineNow ? null : deadlineDate);
-                  if (deadlineNow) setCalendarMonthCursor(new Date());
+                  if (deadlineNow || !deadlineDate) setCalendarMonthCursor(taskMoscowDate());
                 } else {
                   setPendingDeadlineDate(null);
                 }
@@ -448,7 +483,7 @@ export const TasksPanel = ({ session, fullHeight = false, onTasksViewed }: Tasks
           </Pressable>
         </View>
         <View style={[styles.selectorGroup, styles.selectorHalf]}>
-          <Text style={styles.selectorLabel}>Время</Text>
+          <Text style={styles.selectorLabel}>Время (МСК)</Text>
           <Pressable
             style={[styles.dropdownTrigger, deadlineNow && styles.dropdownTriggerDisabled]}
             disabled={deadlineNow}
@@ -471,7 +506,7 @@ export const TasksPanel = ({ session, fullHeight = false, onTasksViewed }: Tasks
               style={styles.calendarNavButton}
               onPress={() =>
                 setCalendarMonthCursor(
-                  (current) => new Date(current.getFullYear(), current.getMonth() - 1, 1),
+                  (current) => calendarMonthStart(current, -1),
                 )
               }
             >
@@ -482,7 +517,7 @@ export const TasksPanel = ({ session, fullHeight = false, onTasksViewed }: Tasks
               style={styles.calendarNavButton}
               onPress={() =>
                 setCalendarMonthCursor(
-                  (current) => new Date(current.getFullYear(), current.getMonth() + 1, 1),
+                  (current) => calendarMonthStart(current, 1),
                 )
               }
             >
@@ -603,26 +638,140 @@ export const TasksPanel = ({ session, fullHeight = false, onTasksViewed }: Tasks
     </View>
   );
 
-  return (
-    <View style={[styles.panel, fullHeight ? styles.panelFull : styles.panelCompact]}>
-      <View style={styles.headerRow}>
-        <Text style={styles.title}>Задачи</Text>
-        <Pressable
-          style={styles.refreshButton}
-          onPress={() => {
-            closeSelectors();
-            loadTasks();
-          }}
-        >
-          <Text style={styles.refreshButtonText}>Обновить</Text>
-        </Pressable>
+  const selectedTask = tasks.find((task) => task.id === selectedTaskId);
+  const openTask = (task: Task) => {
+    loadVersion.current += 1;
+    setLoading(false);
+    setError("");
+    setCameraTaskId(null);
+    setSelectedTaskId(task.id);
+  };
+  const closeTask = () => {
+    if (instructionTask) {
+      setInstructionTask(null);
+      return;
+    }
+    if (selectedTaskId && pendingTaskIds[selectedTaskId]) return;
+    setCameraTaskId(null);
+    setSelectedTaskId(null);
+    setError("");
+  };
+
+  const renderTaskBody = (task: Task, groupKey: TaskGroupKey) => {
+    const pending = pendingTaskIds[task.id];
+    const due = taskDueLabel(task, now);
+    const meta = [
+      !canManage && task.createdByDisplayName ? `От: ${task.createdByDisplayName}` : "",
+      reviewLabel(task),
+      task.completedAt ? `Выполнена ${formatTaskDateTime(task.completedAt)} МСК` : "",
+    ].filter(Boolean);
+    return (
+      <View style={styles.taskBody}>
+        <View style={styles.taskHeaderRow}>
+          <View style={styles.taskTitleRow}>
+            {task.requiresPhotoConfirmation && <Text style={styles.photoBadge}>Фото</Text>}
+            <Text style={[styles.taskTitle, !canManage && { fontSize: Math.round(19 * fontScale) }, groupKey === "done" && styles.taskTitleDone]}>
+              {task.title}
+            </Text>
+          </View>
+          {!!due && (
+            <Text style={[styles.dueText, dueChipStyles[groupKey]]}>
+              {due}
+            </Text>
+          )}
+        </View>
+        {meta.length > 0 && <Text style={styles.taskMeta}>{meta.join("  ·  ")}</Text>}
+        {!!task.instructionPhotoUrl && (
+          <Pressable style={styles.instructionButton} disabled={pending || cameraTaskId === task.id} onPress={() => setInstructionTask(task)}>
+            <Image
+              source={{ uri: ruApiUrl(task.instructionPhotoUrl), headers: { Authorization: `Bearer ${session.token}` } }}
+              style={styles.instructionThumb}
+              resizeMode="cover"
+            />
+            <Text style={styles.instructionButtonText}>Фото-инструкция · открыть</Text>
+          </Pressable>
+        )}
+        {cameraTaskId === task.id && (
+          <View style={styles.photoCameraBox}>
+            <CameraView ref={cameraRef} style={styles.photoCamera} facing="back" />
+            <View style={styles.photoCameraActions}>
+              <Pressable
+                style={[styles.actionButton, styles.statusButton]}
+                onPress={() => void captureTaskPhoto(task)}
+                disabled={pending}
+              >
+                <Text style={styles.actionButtonText}>{pending ? "Отправляем..." : "Снять и отправить"}</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.actionButton, styles.cancelButton]}
+                onPress={() => setCameraTaskId(null)}
+                disabled={pending}
+              >
+                <Text style={styles.cancelButtonText}>Отмена</Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
+        <View style={styles.taskActions}>
+          {canManage ? (
+            <Pressable
+              style={[styles.actionButton, styles.statusButton]}
+              disabled={pending}
+              onPress={() => setStatus(task, task.status === "open" ? "done" : "open")}
+            >
+              <Text style={styles.actionButtonText}>
+                {task.status === "open" ? "Отметить выполненной" : "Открыть снова"}
+              </Text>
+            </Pressable>
+          ) : cameraTaskId === task.id ? null : task.status === "open" ? (
+            <Pressable
+              style={[styles.actionButton, styles.statusButton, styles.detailAction]}
+              onPress={() => void completeTask(task)}
+              disabled={pending}
+            >
+              <Text style={styles.actionButtonText}>
+                {task.requiresPhotoConfirmation && task.photoReviewStatus !== "approved" ? "Сделать фото" : "Отметить выполненной"}
+              </Text>
+            </Pressable>
+          ) : task.photoReviewStatus === "pending" ? (
+            <Text style={styles.doneText}>На проверке</Text>
+          ) : (
+            <Text style={styles.doneText}>Завершено</Text>
+          )}
+        </View>
       </View>
+    );
+  };
 
-      {canManage && renderCreateControls()}
+  return (
+    <View style={[styles.panel, !canManage && styles.tabletPanel, fullHeight ? styles.panelFull : styles.panelCompact]}>
+      {canManage && (
+        <>
+          <View style={styles.headerRow}>
+            <Text style={styles.title}>Задачи</Text>
+            <Pressable
+              style={styles.refreshButton}
+              onPress={() => {
+                closeSelectors();
+                void loadTasks();
+              }}
+            >
+              <Text style={styles.refreshButtonText}>Обновить</Text>
+            </Pressable>
+          </View>
+          {renderCreateControls()}
+        </>
+      )}
 
-      {!!error && <Text style={styles.error}>{error}</Text>}
-
-      {loading ? (
+      {!!error && !selectedTaskId && <Text style={styles.error}>{error}</Text>}
+      {!canManage ? (
+        <TaskCalendar tasks={tasks} planned={planned} view={view} now={now} fontScale={fontScale}
+          refreshing={loading} scheduleUnavailable={scheduleUnavailable}
+          onView={setView} onTask={openTask} onRefresh={() => {
+            void loadTasks();
+            setScheduleRefreshVersion((version) => version + 1);
+          }} />
+      ) : loading ? (
         <View style={styles.loadingBox}>
           <ActivityIndicator color="#2f6f4f" />
         </View>
@@ -640,94 +789,13 @@ export const TasksPanel = ({ session, fullHeight = false, onTasksViewed }: Tasks
               {group.tasks.map((task) => {
                 const pending = pendingTaskIds[task.id];
                 const time = taskTimeParts(task.deadlineAt, now);
-                const due = taskDueLabel(task, now);
-                const meta = [
-                  reviewLabel(task),
-                  task.completedAt ? `Выполнена ${formatDate(task.completedAt)}` : "",
-                ].filter(Boolean);
                 return (
                   <View key={task.id} style={[styles.taskCard, group.key === "overdue" && styles.taskCardOverdue, group.key === "soon" && styles.taskCardSoon, pending && styles.taskCardPending]}>
                     <View style={[styles.timeBlock, timeBlockStyles[group.key]]}>
                       <Text style={[styles.timeText, timeTextStyles[group.key]]}>{time.time}</Text>
                       <Text style={[styles.timeDay, timeTextStyles[group.key]]}>{time.day}</Text>
                     </View>
-                    <View style={styles.taskBody}>
-                      <View style={styles.taskHeaderRow}>
-                        <View style={styles.taskTitleRow}>
-                          {task.requiresPhotoConfirmation && <Text style={styles.photoBadge}>Фото</Text>}
-                          <Text style={[styles.taskTitle, group.key === "done" && styles.taskTitleDone]}>
-                            {task.title}
-                          </Text>
-                        </View>
-                        {!!due && (
-                          <Text style={[styles.dueText, dueChipStyles[group.key]]}>
-                            {due}
-                          </Text>
-                        )}
-                      </View>
-                      {meta.length > 0 && <Text style={styles.taskMeta}>{meta.join("  ·  ")}</Text>}
-                      {!!task.instructionPhotoUrl && (
-                        <Pressable style={styles.instructionButton} onPress={() => setInstructionTask(task)}>
-                          <Image
-                            source={{ uri: ruApiUrl(task.instructionPhotoUrl), headers: { Authorization: `Bearer ${session.token}` } }}
-                            style={styles.instructionThumb}
-                            resizeMode="cover"
-                          />
-                          <Text style={styles.instructionButtonText}>Фото-инструкция · открыть</Text>
-                        </Pressable>
-                      )}
-                      {cameraTaskId === task.id && (
-                        <View style={styles.photoCameraBox}>
-                          <CameraView ref={cameraRef} style={styles.photoCamera} facing="back" />
-                          <View style={styles.photoCameraActions}>
-                            <Pressable
-                              style={[styles.actionButton, styles.statusButton]}
-                              onPress={() => void captureTaskPhoto(task)}
-                              disabled={pending}
-                            >
-                              <Text style={styles.actionButtonText}>{pending ? "Отправляем..." : "Снять и отправить"}</Text>
-                            </Pressable>
-                            <Pressable
-                              style={[styles.actionButton, styles.cancelButton]}
-                              onPress={() => setCameraTaskId(null)}
-                              disabled={pending}
-                            >
-                              <Text style={styles.cancelButtonText}>Отмена</Text>
-                            </Pressable>
-                          </View>
-                        </View>
-                      )}
-                      <View style={styles.taskActions}>
-                        {canManage ? (
-                          <>
-                            <Pressable
-                              style={[styles.actionButton, styles.statusButton]}
-                              onPress={() => setStatus(task, task.status === "open" ? "done" : "open")}
-                            >
-                              <Text style={styles.actionButtonText}>
-                                {task.status === "open"
-                                  ? "Отметить выполненной"
-                                  : "Открыть снова"}
-                              </Text>
-                            </Pressable>
-                          </>
-                        ) : task.status === "open" ? (
-                          <Pressable
-                            style={[styles.actionButton, styles.statusButton]}
-                            onPress={() => void completeTask(task)}
-                            disabled={pending}
-                          >
-                            <Text style={styles.actionButtonText}>
-                              {task.requiresPhotoConfirmation && task.photoReviewStatus !== "approved" ? "Сделать фото" : "Выполнено"}
-                            </Text>
-                          </Pressable>
-                        ) : task.photoReviewStatus === "pending" ? (
-                          <Text style={styles.doneText}>На проверке</Text>
-                        ) : (
-                          <Text style={styles.doneText}>Завершено</Text>
-                        )}
-                      </View>
-                    </View>
+                    {renderTaskBody(task, group.key)}
                   </View>
                 );
               })}
@@ -735,8 +803,8 @@ export const TasksPanel = ({ session, fullHeight = false, onTasksViewed }: Tasks
           ))}
         </ScrollView>
       )}
-      <Modal visible={!!instructionTask} transparent animationType="fade" onRequestClose={() => setInstructionTask(null)}>
-        <Pressable style={styles.instructionModal} onPress={() => setInstructionTask(null)}>
+      <Modal visible={!!instructionTask || !!selectedTaskId} transparent animationType="fade" onRequestClose={closeTask}>
+        {instructionTask ? <Pressable accessibilityRole="button" accessibilityLabel="Закрыть фото-инструкцию" style={styles.instructionModal} onPress={closeTask}>
           {!!instructionTask?.instructionPhotoUrl && (
             <Image
               source={{ uri: ruApiUrl(instructionTask.instructionPhotoUrl), headers: { Authorization: `Bearer ${session.token}` } }}
@@ -745,7 +813,20 @@ export const TasksPanel = ({ session, fullHeight = false, onTasksViewed }: Tasks
             />
           )}
           <Text style={styles.instructionModalClose}>Закрыть</Text>
-        </Pressable>
+        </Pressable> : selectedTaskId && (
+          <View style={styles.detailBackdrop}>
+            <View style={styles.detailSheet} accessibilityViewIsModal>
+              <ScrollView style={styles.detailScroll}>
+                {selectedTask ? renderTaskBody(selectedTask, taskGroupKey(selectedTask, now)) : <Text style={styles.taskMeta}>Задача недоступна.</Text>}
+                {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+              </ScrollView>
+              <Pressable accessibilityRole="button" style={[styles.actionButton, styles.cancelButton, styles.detailClose]}
+                disabled={pendingTaskIds[selectedTaskId]} onPress={closeTask}>
+                <Text style={styles.cancelButtonText}>Закрыть</Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
       </Modal>
     </View>
   );
@@ -766,6 +847,25 @@ const styles = StyleSheet.create({
   panelFull: {
     flex: 1,
   },
+  tabletPanel: { backgroundColor: "#ffffff", borderColor: "#e7e4de" },
+  detailBackdrop: {
+    flex: 1,
+    padding: 18,
+    justifyContent: "center",
+    alignItems: "center",
+    backgroundColor: "rgba(10, 20, 15, 0.5)",
+  },
+  detailSheet: {
+    backgroundColor: "#ffffff",
+    borderRadius: 16,
+    padding: 12,
+    width: "100%",
+    maxWidth: 620,
+    maxHeight: "95%",
+  },
+  detailScroll: { flexGrow: 0 },
+  detailAction: { minHeight: 44, justifyContent: "center" },
+  detailClose: { alignSelf: "flex-end", marginTop: 8, minHeight: 44, justifyContent: "center" },
   headerRow: {
     flexDirection: "row",
     justifyContent: "space-between",

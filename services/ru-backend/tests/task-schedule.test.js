@@ -59,19 +59,21 @@ test('The schedule endpoint returns future slots only for the signed-in tablet a
   assert.ok(occurrences.every(({ deadlineAt }) => Date.parse(deadlineAt) > Date.now()));
   assert.deepEqual(Object.keys(occurrences[0]).sort(), ['deadlineAt', 'seriesId', 'title']);
 
-  await t.test('New weekday repeats stay at Moscow midnight even when an older client sends another offset', async () => {
+  await t.test('Weekday repeats use the Moscow calendar, translating the selection from older clients', async () => {
     const manager = { id: 'u_manager_01', fullName: 'Main Manager' };
     const deadlineAt = '2026-12-06T21:15:00.000Z'; // Monday 00:15 MSK, Sunday UTC
-    const [task] = await createManagedTask(manager, createTaskSchema.parse({
-      title: 'Opening', assigneeId: 'tablet-a', deadlineAt,
-      repeat: 'weekdays', repeatWeekdays: [1, 2], repeatUtcOffsetMinutes: 0,
-    }));
-    const { rows } = await db.query('SELECT utc_offset_minutes, next_deadline_at FROM task_series WHERE id = $1', [task.seriesId]);
-    assert.equal(task.deadlineAt, deadlineAt);
-    assert.equal(rows[0].utc_offset_minutes, 180);
-    assert.equal(rows[0].next_deadline_at.toISOString(), '2026-12-07T21:15:00.000Z'); // Tuesday 00:15 MSK
-    assert.ok(createTaskSchema.safeParse({
-      title: 'Opening', assigneeId: 'tablet-a', deadlineAt, repeat: 'weekdays', repeatWeekdays: [2],
-    }).success);
+    for (const schedule of [
+      { repeatWeekdays: [1, 3] }, // Monday and Wednesday in Moscow
+      { repeatWeekdays: [0, 2], repeatUtcOffsetMinutes: 0 }, // Sunday and Tuesday in London
+    ]) {
+      const [task] = await createManagedTask(manager, createTaskSchema.parse({
+        title: 'Opening', assigneeId: 'tablet-a', deadlineAt, repeat: 'weekdays', ...schedule,
+      }));
+      const { rows } = await db.query('SELECT weekdays, utc_offset_minutes, next_deadline_at FROM task_series WHERE id = $1', [task.seriesId]);
+      assert.equal(task.deadlineAt, deadlineAt);
+      assert.deepEqual(rows[0].weekdays, [1, 3]);
+      assert.equal(rows[0].utc_offset_minutes, 180);
+      assert.equal(rows[0].next_deadline_at.toISOString(), '2026-12-08T21:15:00.000Z'); // Wednesday 00:15 MSK
+    }
   });
 });

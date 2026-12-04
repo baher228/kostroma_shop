@@ -23,6 +23,20 @@ export type TaskRepeatSchedule = {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+export const taskWeekdaySchedule = (
+  deadlineMs: number,
+  weekdays: number[],
+  inputOffsetMinutes = TASK_MOSCOW_OFFSET_MINUTES,
+): TaskRepeatSchedule => {
+  // Older dashboard tabs send weekdays in the same local calendar as the first deadline.
+  const dayAtOffset = (offset: number) => Math.floor((deadlineMs + offset * 60_000) / DAY_MS);
+  const shift = dayAtOffset(TASK_MOSCOW_OFFSET_MINUTES) - dayAtOffset(inputOffsetMinutes);
+  return {
+    weekdays: [...new Set(weekdays.map((day) => (day + shift + 7) % 7))].sort((a, b) => a - b),
+    utcOffsetMinutes: TASK_MOSCOW_OFFSET_MINUTES,
+  };
+};
+
 // Single-weekday repeats are weekly: the dashboard puts the first deadline on the chosen weekday.
 export const TASK_REPEAT_INTERVAL_MS: Record<Exclude<TaskRepeat, 'weekdays'>, number> = {
   daily: DAY_MS,

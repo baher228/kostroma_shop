@@ -106,6 +106,7 @@ export const createTaskSchema = z
     requiresPhotoConfirmation: z.boolean().optional().default(false),
     repeat: z.enum(['none', ...TASK_REPEATS]).optional().default('none'),
     repeatWeekdays: z.array(z.number().int().min(0).max(6)).min(1).max(7).optional(),
+    repeatUtcOffsetMinutes: z.number().int().min(-14 * 60).max(14 * 60).optional(),
     instructionPhotoDataUrl: z
       .string()
       .regex(/^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\s]+$/, 'Invalid photo payload.')

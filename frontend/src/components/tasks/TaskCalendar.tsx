@@ -63,7 +63,7 @@ export const TaskCalendar = ({
     const badge = waiting ? 'на проверке' : status === 'done' ? statusLabels.done : status === 'missed' && showDate ? statusLabels.missed : urgent ? 'срочно' : isNew ? 'новая' : '';
     const meta = [
       due && Number.isFinite(+due) ? `до ${showDate ? shortDate.format(due) + ' ' : ''}${timeFormat.format(due)}` : 'без срока',
-      task.createdByDisplayName && `от: ${task.createdByDisplayName}`,
+      view === 'today' && task.createdByDisplayName && `от: ${task.createdByDisplayName}`,
       task.requiresPhotoConfirmation && 'фото обязательно',
     ].filter(Boolean).join(' · ');
     return (

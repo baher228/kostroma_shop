@@ -4810,6 +4810,55 @@ input[type='datetime-local'] {
   color: #c62828;
 }
 
+.task-edit-dialog {
+  width: min(460px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  box-sizing: border-box;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  padding: 20px;
+}
+
+.task-edit-dialog::backdrop {
+  background: rgba(15, 30, 22, 0.55);
+}
+
+.task-edit-dialog form,
+.task-edit-dialog fieldset {
+  display: grid;
+  gap: 12px;
+}
+
+.task-edit-dialog fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.task-edit-dialog h3,
+.task-edit-dialog p {
+  margin: 0;
+}
+
+.task-edit-dialog .actions {
+  justify-content: flex-end;
+}
+
+.task-shop-edit-detail {
+  display: block;
+  color: var(--color-text-soft);
+  font-weight: 600;
+}
+
+@media (max-width: 760px) {
+  .task-row-side .actions {
+    flex-wrap: wrap;
+  }
+}
+
 .task-row-side .actions .task-delete {
   display: inline-flex;
   align-items: center;

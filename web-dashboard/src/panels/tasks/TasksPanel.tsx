@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
 import { Feedback, RefreshButton } from '../../components/ui';
 import { messageOf } from '../../shared/format';
-import type { Session, Shop, StoreTablet, Task, TaskRepeat, TaskSeries, TaskWeekdayRepeat } from '../../types';
+import type { Session, Shop, StoreTablet, Task, TaskEditInput, TaskRepeat, TaskSeries, TaskWeekdayRepeat } from '../../types';
+import { TaskEditDialog } from './TaskEditDialog';
 import { groupTasksByUrgency, taskDueLabel, taskTimeParts } from '../../../../shared/task-timeline';
 import {
   alignTaskDeadlineToWeekdays, formatTaskDateTime, resolveTaskDeadlineAtSubmission,
@@ -426,6 +427,8 @@ type TaskCard = {
   requiresPhotoConfirmation: boolean;
   seriesId: string | null;
   members: Task[];
+  openTask: Task | null;
+  openCount: number;
 };
 
 const latestIso = (values: (string | null)[]) =>
@@ -438,16 +441,23 @@ const toTaskCards = (tasks: Task[]): TaskCard[] => {
     byKey.set(key, [...(byKey.get(key) ?? []), task]);
   });
   return [...byKey.entries()].map(([key, members]) => {
-    const allDone = members.every((member) => member.status === 'done');
+    const openMembers = members.filter((member) => member.status === 'open');
+    const openTask = openMembers.reduce<Task | null>((earliest, member) => {
+      if (!earliest) return member;
+      return member.deadlineAt && (!earliest.deadlineAt || member.deadlineAt < earliest.deadlineAt) ? member : earliest;
+    }, null);
+    const displayTask = openTask ?? members[0];
     return {
       key,
-      title: members[0].title,
-      status: allDone ? 'done' : 'open',
-      deadlineAt: members[0].deadlineAt,
-      completedAt: allDone ? latestIso(members.map((member) => member.completedAt)) : null,
+      title: displayTask.title,
+      status: displayTask.status,
+      deadlineAt: displayTask.deadlineAt,
+      completedAt: openTask ? null : latestIso(members.map((member) => member.completedAt)),
       requiresPhotoConfirmation: members.some((member) => member.requiresPhotoConfirmation),
       seriesId: members[0].seriesId ?? null,
       members,
+      openTask,
+      openCount: openMembers.length,
     };
   });
 };
@@ -675,6 +685,7 @@ export const TasksPanel = ({ session }: { session: Session }) => {
   const [deadlineNow, setDeadlineNow] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [editing, setEditing] = useState<{ task: Task; openCount: number } | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -781,6 +792,15 @@ export const TasksPanel = ({ session }: { session: Session }) => {
     } catch (err) {
       setError(messageOf(err));
     }
+  };
+
+  const saveEdit = async (taskId: string, input: TaskEditInput) => {
+    setError('');
+    setNotice('');
+    const updated = await api.tasks.edit(session.token, taskId, input);
+    const updatedById = new Map(updated.map((task) => [task.id, task]));
+    setTasks((current) => current.map((task) => updatedById.get(task.id) ?? task));
+    setNotice('Изменения сохранены.');
   };
 
   const stopSeries = async (seriesId: string) => {
@@ -976,6 +996,7 @@ export const TasksPanel = ({ session }: { session: Session }) => {
                   const expanded = expandedCards.has(card.key);
                   const shopListId = `task-shops-${card.key}`;
                   const activeSeries = card.seriesId ? seriesById[card.seriesId] : undefined;
+                  const { openTask } = card;
                   return (
                     <li key={card.key} className={`task-row task-row-${group.key}`} aria-busy={card.members.some((member) => pendingId === member.id)}>
                       <div className="task-time" aria-label={card.deadlineAt ? `Дедлайн ${formatTaskDateTime(card.deadlineAt)} МСК` : 'Без дедлайна'}>
@@ -1017,7 +1038,13 @@ export const TasksPanel = ({ session }: { session: Session }) => {
                                 .sort((a, b) => taskShopLabel(a, tabletsById, shopsById).localeCompare(taskShopLabel(b, tabletsById, shopsById), 'ru'))
                                 .map((member) => (
                                   <li key={member.id} className={`task-shop-line${member.status === 'done' ? ' done' : ''}`} aria-busy={pendingId === member.id}>
-                                    <span className="task-shop">{taskShopLabel(member, tabletsById, shopsById)}</span>
+                                    <span className="task-shop">
+                                      {taskShopLabel(member, tabletsById, shopsById)}
+                                      {member.title !== card.title && <small className="task-shop-edit-detail">{member.title}</small>}
+                                      {member.deadlineAt !== card.deadlineAt && <small className="task-shop-edit-detail">
+                                        {member.deadlineAt ? `Дедлайн: ${formatTaskDateTime(member.deadlineAt)} МСК` : 'Без дедлайна'}
+                                      </small>}
+                                    </span>
                                     <span className="task-shop-status">
                                       {member.status === 'done' && member.completedAt ? `Выполнена ${formatTaskDateTime(member.completedAt)} МСК` : statusLabel(member)}
                                     </span>
@@ -1033,6 +1060,17 @@ export const TasksPanel = ({ session }: { session: Session }) => {
                         {due && <span className={`task-due task-due-${group.key}`}>{due}</span>}
                         <div className="actions">
                           {single && renderActions(single, false)}
+                          {openTask && (
+                            <button
+                              type="button"
+                              className="secondary"
+                              aria-label={`Редактировать задачу «${card.title}»`}
+                              onClick={() => setEditing({ task: openTask, openCount: card.openCount })}
+                              disabled={card.members.some((member) => pendingId === member.id)}
+                            >
+                              Редактировать
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="task-delete"
@@ -1058,6 +1096,12 @@ export const TasksPanel = ({ session }: { session: Session }) => {
           ))}
         </div>
       )}
+      {editing && <TaskEditDialog
+        task={editing.task}
+        openCount={editing.openCount}
+        onSave={(input) => saveEdit(editing.task.id, input)}
+        onDismiss={() => setEditing(null)}
+      />}
     </section>
   );
 };

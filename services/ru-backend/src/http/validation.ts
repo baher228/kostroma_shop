@@ -122,6 +122,13 @@ export const createTaskSchema = z
     message: 'Choose at least one weekday.',
   });
 
+export const editTaskSchema = z.strictObject({
+  title: z.string().trim().min(2).max(240).optional(),
+  deadlineAt: dateTimeString,
+}).refine(({ title, deadlineAt }) => title !== undefined || deadlineAt !== undefined, {
+  message: 'Provide a title or deadline.',
+});
+
 export const updateTaskStatusSchema = z.object({
   status: z.enum(['open', 'done']),
 });

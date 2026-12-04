@@ -32,6 +32,7 @@ import {
   Shop,
   StockTable,
   Task,
+  TaskEditInput,
   TaskStatus,
   StoreTablet, TaskRepeat, TaskSeries, DeliveryReceipt, DeliverySupplier, DeliverySupplierInput
 } from './types';
@@ -349,6 +350,9 @@ export const api = {
       return response.tasks ?? [response.task];
     },
     listSeries: async (token: string) => (await ruRequest<{ series: TaskSeries[] }>('/api/task-series', { token })).series,
+    edit: async (token: string, taskId: string, input: TaskEditInput) => (
+      await ruRequest<{ tasks: Task[] }>(`/api/tasks/${encodeURIComponent(taskId)}`, { method: 'PATCH', token, body: input })
+    ).tasks,
     stopSeries: async (token: string, seriesId: string) =>
       ruRequest<{ stopped: boolean }>(`/api/task-series/${seriesId}/stop`, { method: 'POST', token }),
     updateStatus: async (token: string, taskId: string, status: TaskStatus) =>

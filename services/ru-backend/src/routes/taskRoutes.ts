@@ -14,8 +14,10 @@ import {
 } from '../services/taskService';
 import { notifyTaskAssigneeOfNewTask } from '../services/notificationService';
 import { getActiveTaskSeries, getTaskScheduleForAssignee, stopManagedTaskSeries } from '../services/taskSeriesService';
+import { editOpenTaskAssignment } from '../repositories/taskRepository';
 import {
   createTaskSchema,
+  editTaskSchema,
   idParamSchema,
   reviewTaskPhotoSchema,
   updateTaskStatusSchema,
@@ -54,6 +56,25 @@ export const registerTaskRoutes = (app: Express) => {
         return;
       }
       res.status(500).json({ message: 'Failed to create task.' });
+    }
+  });
+
+  app.patch('/api/tasks/:id', requireAuth, requireRole('manager'), async (req: Request, res: Response) => {
+    try {
+      const { id } = idParamSchema.parse(req.params);
+      const payload = editTaskSchema.parse(req.body);
+      const tasks = await editOpenTaskAssignment(id, payload);
+      if (tasks.length === 0) {
+        res.status(409).json({ message: 'Задача уже закрыта или удалена, либо её срок нельзя убрать.' });
+        return;
+      }
+      res.json({ tasks });
+    } catch (error) {
+      if (error instanceof ZodError) {
+        res.status(400).json({ message: toValidationMessage(error) });
+        return;
+      }
+      res.status(500).json({ message: 'Не удалось сохранить задачу.' });
     }
   });
 

@@ -135,6 +135,33 @@ export const createTask = async (input: {
   return mapTask(result.rows[0]);
 };
 
+export const editOpenTaskAssignment = async (
+  id: string,
+  input: { title?: string; deadlineAt?: string | null },
+): Promise<Task[]> => {
+  const result = await personalDb.query<TaskDbRow>(
+    `
+      UPDATE tasks
+      SET title = COALESCE(input.new_title, title),
+          deadline_at = CASE WHEN input.set_deadline THEN input.new_deadline ELSE deadline_at END,
+          reminder_hour_before_sent_at = CASE
+            WHEN input.set_deadline AND input.new_deadline > NOW() AND deadline_at IS DISTINCT FROM input.new_deadline THEN NULL
+            ELSE reminder_hour_before_sent_at END,
+          reminder_deadline_sent_at = CASE
+            WHEN input.set_deadline AND input.new_deadline > NOW() AND deadline_at IS DISTINCT FROM input.new_deadline THEN NULL
+            ELSE reminder_deadline_sent_at END,
+          updated_at = NOW()
+      FROM (VALUES ($2::text, $3::boolean, $4::timestamptz)) AS input(new_title, set_deadline, new_deadline)
+      WHERE status = 'open'
+        AND (id = $1 OR group_id = (SELECT group_id FROM tasks WHERE id = $1))
+        AND (NOT input.set_deadline OR input.new_deadline IS NOT NULL OR series_id IS NULL)
+      RETURNING ${selectFields};
+    `,
+    [id, input.title === undefined ? null : normalizeTitle(input.title), input.deadlineAt !== undefined, input.deadlineAt ?? null],
+  );
+  return result.rows.map(mapTask);
+};
+
 export const updateTaskStatus = async (
   id: string,
   status: TaskStatus,

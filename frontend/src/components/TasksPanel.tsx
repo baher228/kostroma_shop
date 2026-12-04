@@ -661,7 +661,6 @@ export const TasksPanel = ({ session, fullHeight = false, fontScale, refreshVers
     const pending = pendingTaskIds[task.id];
     const due = taskDueLabel(task, now);
     const meta = [
-      !canManage && task.createdByDisplayName ? `От: ${task.createdByDisplayName}` : "",
       reviewLabel(task),
       task.completedAt ? `Выполнена ${formatTaskDateTime(task.completedAt)} МСК` : "",
     ].filter(Boolean);
@@ -712,8 +711,8 @@ export const TasksPanel = ({ session, fullHeight = false, fontScale, refreshVers
             </View>
           </View>
         )}
-        <View style={styles.taskActions}>
-          {canManage ? (
+        {canManage && (
+          <View style={styles.taskActions}>
             <Pressable
               style={[styles.actionButton, styles.statusButton]}
               disabled={pending}
@@ -723,22 +722,8 @@ export const TasksPanel = ({ session, fullHeight = false, fontScale, refreshVers
                 {task.status === "open" ? "Отметить выполненной" : "Открыть снова"}
               </Text>
             </Pressable>
-          ) : cameraTaskId === task.id ? null : task.status === "open" ? (
-            <Pressable
-              style={[styles.actionButton, styles.statusButton, styles.detailAction]}
-              onPress={() => void completeTask(task)}
-              disabled={pending}
-            >
-              <Text style={styles.actionButtonText}>
-                {task.requiresPhotoConfirmation && task.photoReviewStatus !== "approved" ? "Сделать фото" : "Отметить выполненной"}
-              </Text>
-            </Pressable>
-          ) : task.photoReviewStatus === "pending" ? (
-            <Text style={styles.doneText}>На проверке</Text>
-          ) : (
-            <Text style={styles.doneText}>Завершено</Text>
-          )}
-        </View>
+          </View>
+        )}
       </View>
     );
   };
@@ -820,10 +805,29 @@ export const TasksPanel = ({ session, fullHeight = false, fontScale, refreshVers
                 {selectedTask ? renderTaskBody(selectedTask, taskGroupKey(selectedTask, now)) : <Text style={styles.taskMeta}>Задача недоступна.</Text>}
                 {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
               </ScrollView>
-              <Pressable accessibilityRole="button" style={[styles.actionButton, styles.cancelButton, styles.detailClose]}
-                disabled={pendingTaskIds[selectedTaskId]} onPress={closeTask}>
-                <Text style={styles.cancelButtonText}>Закрыть</Text>
-              </Pressable>
+              <View style={styles.detailActions}>
+                {selectedTask?.status === "done" && (
+                  <Text style={[styles.doneText, styles.detailStatus]}>
+                    {selectedTask.photoReviewStatus === "pending" ? "На проверке" : "Завершено"}
+                  </Text>
+                )}
+                <Pressable accessibilityRole="button" style={[styles.actionButton, styles.cancelButton, styles.detailAction]}
+                  disabled={pendingTaskIds[selectedTaskId]} onPress={closeTask}>
+                  <Text style={[styles.cancelButtonText, styles.detailActionText]}>Закрыть</Text>
+                </Pressable>
+                {selectedTask?.status === "open" && cameraTaskId !== selectedTask.id && (
+                  <Pressable
+                    accessibilityRole="button"
+                    style={[styles.actionButton, styles.statusButton, styles.detailAction]}
+                    onPress={() => void completeTask(selectedTask)}
+                    disabled={pendingTaskIds[selectedTask.id]}
+                  >
+                    <Text style={[styles.actionButtonText, styles.detailActionText]}>
+                      {selectedTask.requiresPhotoConfirmation && selectedTask.photoReviewStatus !== "approved" ? "Сделать фото" : "Отметить выполненной"}
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
             </View>
           </View>
         )}
@@ -864,8 +868,10 @@ const styles = StyleSheet.create({
     maxHeight: "95%",
   },
   detailScroll: { flexGrow: 0 },
-  detailAction: { minHeight: 44, justifyContent: "center" },
-  detailClose: { alignSelf: "flex-end", marginTop: 8, minHeight: 44, justifyContent: "center" },
+  detailActions: { flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 8, marginTop: 8 },
+  detailAction: { flexShrink: 1, minHeight: 44, justifyContent: "center" },
+  detailActionText: { textAlign: "center" },
+  detailStatus: { flex: 1 },
   headerRow: {
     flexDirection: "row",
     justifyContent: "space-between",

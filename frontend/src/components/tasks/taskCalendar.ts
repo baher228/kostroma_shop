@@ -22,6 +22,7 @@ export const todayTasks = (tasks: Task[], now: number) => {
   const end = +localDay(new Date(now), 1);
   const oneOff: Task[] = [];
   const overdue: Task[] = [];
+  const awaitingReview: Task[] = [];
   const regular: [Task[], Task[], Task[]] = [[], [], []];
   for (const task of tasks) {
     const deadline = deadlineOf(task);
@@ -30,6 +31,8 @@ export const todayTasks = (tasks: Task[], now: number) => {
       const hour = new Date(deadline).getHours();
       if (task.seriesId) regular[hour < 12 ? 0 : hour < 18 ? 1 : 2].push(task);
       else oneOff.push(task);
+    } else if (task.photoReviewStatus === 'pending') {
+      awaitingReview.push(task);
     } else if (task.status === 'open' && deadline < start) {
       overdue.push(task);
     } else if (!task.seriesId && ((task.status === 'open' && !Number.isFinite(deadline)) ||
@@ -41,11 +44,12 @@ export const todayTasks = (tasks: Task[], now: number) => {
     (deadlineOf(a) || Infinity) - (deadlineOf(b) || Infinity) || a.title.localeCompare(b.title, 'ru');
   oneOff.sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done') || byDeadline(a, b));
   overdue.sort((a, b) => deadlineOf(b) - deadlineOf(a));
+  awaitingReview.sort((a, b) => Date.parse(b.completedAt ?? '') - Date.parse(a.completedAt ?? ''));
   regular.forEach((group) => group.sort(byDeadline));
   const doneCount = (items: Task[]) => items.filter((task) => task.status === 'done').length;
   const routine = regular.flat();
   const regularDone = doneCount(routine);
-  return { oneOff, overdue, regular, regularCount: routine.length, regularDone, done: regularDone + doneCount(oneOff) };
+  return { oneOff, overdue, awaitingReview, regular, regularCount: routine.length, regularDone, done: regularDone + doneCount(oneOff) };
 };
 
 export const weekTasks = (tasks: Task[], planned: PlannedTask[], now: number) => {

@@ -51,11 +51,12 @@ export const TaskCalendar = ({
 
   const taskCard = (task: Task, showDate = false) => {
     const status = taskCalendarStatus(task, now);
+    const waiting = task.photoReviewStatus === 'pending';
     const due = task.deadlineAt ? new Date(task.deadlineAt) : null;
     const urgent = status === 'missed' || (due && +due - now <= 2 * 60 * 60 * 1000);
     const created = new Date(task.createdAt);
     const isNew = created.toDateString() === new Date(now).toDateString();
-    const badge = status === 'done' ? statusLabels.done : status === 'missed' && showDate ? statusLabels.missed : urgent ? 'срочно' : isNew ? 'новая' : '';
+    const badge = waiting ? 'на проверке' : status === 'done' ? statusLabels.done : status === 'missed' && showDate ? statusLabels.missed : urgent ? 'срочно' : isNew ? 'новая' : '';
     const meta = [
       due && Number.isFinite(+due) ? `до ${showDate ? shortDate.format(due) + ' ' : ''}${timeFormat.format(due)}` : 'без срока',
       task.createdByDisplayName && `от: ${task.createdByDisplayName}`,
@@ -63,13 +64,13 @@ export const TaskCalendar = ({
     ].filter(Boolean).join(' · ');
     return (
       <Pressable key={task.id} accessibilityRole="button" onPress={() => onTask(task)}
-        accessibilityLabel={`${task.title}, ${meta}, ${statusLabels[status]}`}
+        accessibilityLabel={`${task.title}, ${meta}, ${waiting ? 'фото на проверке' : statusLabels[status]}`}
         style={[styles.card, status === 'done' ? styles.cardDone : status === 'missed' && showDate ? styles.cardOverdue : styles.cardYellow]}>
         {mark(status)}
         <View style={styles.cardBody}>
           <View style={styles.cardTitleRow}>
             <Text style={[styles.taskTitle, { fontSize: fs(19) }]}>{task.title}</Text>
-            {!!badge && <Text style={[styles.badge, status === 'done' && styles.badgeDone, status === 'missed' && styles.red, { fontSize: fs(14) }]}>{badge}</Text>}
+            {!!badge && <Text style={[styles.badge, status === 'done' && !waiting && styles.badgeDone, status === 'missed' && styles.red, { fontSize: fs(14) }]}>{badge}</Text>}
           </View>
           <Text style={[styles.meta, { fontSize: fs(15) }]}>{meta}</Text>
         </View>
@@ -128,6 +129,8 @@ export const TaskCalendar = ({
             ) : <Text style={[styles.meta, { fontSize: fs(15) }]}>На сегодня нет регулярных задач.</Text>}
             {today.overdue.length > 0 && caption(`Просрочены с прошлых дней · ${today.overdue.length}`)}
             {today.overdue.map((task) => taskCard(task, true))}
+            {today.awaitingReview.length > 0 && caption(`Фото на проверке · ${today.awaitingReview.length}`)}
+            {today.awaitingReview.map((task) => taskCard(task, true))}
             <Pressable accessibilityRole="button" onPress={() => onView('week')} style={styles.hint}>
               <Text style={[styles.meta, { textAlign: 'center', fontSize: fs(16) }]}>Остальные дни — во вкладке «Неделя»</Text>
             </Pressable>

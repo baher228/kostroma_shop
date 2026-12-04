@@ -56,6 +56,20 @@ test('Week combines real occurrences and forecast without duplicates and calcula
   assert.deepEqual(data.later.map(({ id }) => id), ['next week']);
 });
 
+test('A late photo for a previous week stays accessible from Today until reviewed', () => {
+  const overdue = routine('last week', 22, '08:00');
+  const pending = { ...overdue, status: 'done', completedAt: local(26), photoReviewStatus: 'pending' };
+  const approved = { ...pending, photoReviewStatus: 'approved' };
+  const current = routine('today', 26, '08:00', { status: 'done', completedAt: local(26), photoReviewStatus: 'pending' });
+  assert.deepEqual(todayTasks([overdue], now).overdue, [overdue]);
+  const today = todayTasks([pending, current], now);
+  assert.deepEqual(today.awaitingReview, [pending]);
+  assert.deepEqual(today.regular[0], [current]);
+  assert.deepEqual(today.overdue, []);
+  assert.equal(today.done, 1);
+  assert.deepEqual(todayTasks([approved], now).awaitingReview, []);
+});
+
 test('Week uses local midnight through a DST change and omits percentages on empty data', () => {
   const previousZone = process.env.TZ;
   process.env.TZ = 'Europe/Berlin';

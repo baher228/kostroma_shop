@@ -4,6 +4,7 @@ import type { MachineNumber } from '../../shared/dashboard-config';
 export {
   ALLOWED_ORDER_WEEKDAYS,
   BUSINESS_CATEGORIES,
+  categoryDisplayName,
   DASHBOARD_COLUMNS,
   DEFAULT_BUSINESS_CATEGORY,
   DEFAULT_PRODUCT_CATEGORY,

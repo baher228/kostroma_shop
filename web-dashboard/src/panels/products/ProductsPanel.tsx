@@ -3,6 +3,7 @@ import { api } from '../../api';
 import { Feedback, Modal, NumberInput, PageHeader, RefreshButton } from '../../components/ui';
 import {
   BUSINESS_CATEGORIES,
+  categoryDisplayName,
   DASHBOARD_COLUMNS,
   DEFAULT_BUSINESS_CATEGORY,
   DEFAULT_PRODUCT_CATEGORY,
@@ -699,7 +700,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
         }),
       ];
       const exportRows = inventoryRows.map((row) => [
-        row.product?.category ?? '',
+        categoryDisplayName(row.product?.category ?? ''),
         row.name,
         row.product?.inventoryPrice == null ? '' : String(row.product.inventoryPrice),
         ...inventoryDates.flatMap((date) => {
@@ -711,7 +712,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
       const inventoryUrl = URL.createObjectURL(inventoryBlob);
       const inventoryLink = document.createElement('a');
       inventoryLink.href = inventoryUrl;
-      inventoryLink.download = `${safeFileName(`inventory_${table.shop.name}_${activeBusinessCategory}`)}.csv`;
+      inventoryLink.download = `${safeFileName(`inventory_${table.shop.name}_${categoryDisplayName(activeBusinessCategory)}`)}.csv`;
       document.body.appendChild(inventoryLink);
       inventoryLink.click();
       inventoryLink.remove();
@@ -752,7 +753,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
     ];
     const rows = orderedRows.map((row) => {
       return [
-        row.category,
+        categoryDisplayName(row.category),
         row.name,
         row.packType ?? '',
         row.unitsInPack !== null ? String(row.unitsInPack) : '',
@@ -1037,7 +1038,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
         </table>
       </div>
       {inventoryDates.length === 0 && (
-        <p className="manager-loading">Планшеты ещё не отправляли {isMarkdown ? 'уценку' : 'инвентаризацию'} по категории «{activeBusinessCategory}» в этом магазине.</p>
+        <p className="manager-loading">Планшеты ещё не отправляли {isMarkdown ? 'уценку' : 'инвентаризацию'} по категории «{categoryDisplayName(activeBusinessCategory)}» в этом магазине.</p>
       )}
     </section>
   );
@@ -1176,7 +1177,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
                 setForm({ ...productToForm(), businessCategory: category, category: subcategories[category]?.[0] ?? DEFAULT_PRODUCT_CATEGORY });
               }}
             >
-              {category}
+              {categoryDisplayName(category)}
             </button>
           ))}
         </div>
@@ -1199,7 +1200,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
 
       <div className="manager-meta-row">
         <strong>Позиций: {visibleRows.length}</strong>
-        <strong>{isInventory ? `${activeBusinessCategory}: ${isMarkdown ? 'уценок' : 'инвентаризаций'} ${inventoryDates.length}` : loadedRange ? `${activeBusinessCategory}: ${activeViewDates[0]} - ${activeViewDates[activeViewDates.length - 1]}` : ''}</strong>
+        <strong>{isInventory ? `${categoryDisplayName(activeBusinessCategory)}: ${isMarkdown ? 'уценок' : 'инвентаризаций'} ${inventoryDates.length}` : loadedRange ? `${categoryDisplayName(activeBusinessCategory)}: ${activeViewDates[0]} - ${activeViewDates[activeViewDates.length - 1]}` : ''}</strong>
         {loadingMore && <strong>Подгружаем период...</strong>}
       </div>
 
@@ -1218,7 +1219,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
           <form className="modal-form product-modal-form" onSubmit={createProduct}>
             <input placeholder="Название товара" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
             <select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value as ProductCategory })}>
-              {activeSubcategories.map((category) => <option key={category} value={category}>{category}</option>)}
+              {activeSubcategories.map((category) => <option key={category} value={category}>{categoryDisplayName(category, activeSubcategories)}</option>)}
             </select>
             <div className="manager-button-row">
               <input placeholder="Новая подкатегория" value={newSubcategoryName} onChange={(event) => setNewSubcategoryName(event.target.value)} />
@@ -1227,7 +1228,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
             <div className="manager-button-row">
               {activeSubcategories.map((category) => (
                 <button key={category} type="button" className="secondary" onClick={() => void removeSubcategory(category)}>
-                  Удалить {category}
+                  Удалить {categoryDisplayName(category, activeSubcategories)}
                 </button>
               ))}
             </div>
@@ -1252,7 +1253,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
             <label className="product-edit-field"><span>Название</span><input placeholder="Название товара" value={editForm.name} onChange={(event) => setEditForm({ ...editForm, name: event.target.value })} /></label>
             <label className="product-edit-field"><span>Подкатегория</span><select value={editForm.category} onChange={(event) => setEditForm({ ...editForm, category: event.target.value as ProductCategory })}>
               {(activeSubcategories.includes(editForm.category) ? activeSubcategories : [editForm.category, ...activeSubcategories])
-                .map((category) => <option key={category} value={category}>{category}</option>)}
+                .map((category) => <option key={category} value={category}>{categoryDisplayName(category, activeSubcategories)}</option>)}
             </select></label>
             <label className="product-edit-field"><span>Тип упаковки</span><input placeholder="Тип упаковки" value={editForm.packType} onChange={(event) => setEditForm({ ...editForm, packType: event.target.value })} /></label>
             <label className="product-edit-field"><span>Штук в упаковке</span><NumberInput label="Штук в упаковке" value={editForm.unitsInPack} onChange={(value) => setEditForm({ ...editForm, unitsInPack: intOrZero(value) })} /></label>

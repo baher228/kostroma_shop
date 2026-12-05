@@ -157,7 +157,7 @@ export const OrderSheetPanel = ({ session }: OrderSheetPanelProps) => {
       return;
     }
     if (activeBusinessCategory === 'Деликатесы' && !isDelicaciesOrderDate(inputDate)) {
-      setError('По воскресеньям поставки деликатесов нет.');
+      setError('По воскресеньям поставки МГ нет.');
       return;
     }
     void loadSheet(inputDate);

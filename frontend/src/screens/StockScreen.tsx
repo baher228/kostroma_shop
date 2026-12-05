@@ -38,6 +38,7 @@ import { AudioQcAdminPanel } from '../features/audioQc/AudioQcAdminPanel';
 import {
   DASHBOARD_COLUMNS,
   BUSINESS_CATEGORIES,
+  categoryDisplayName,
   DEFAULT_BUSINESS_CATEGORY,
   DEFAULT_PRODUCT_CATEGORY,
   MAX_ORDER_VALUE_LEN,
@@ -659,7 +660,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
     const dataRows = orderedRows.map((row) => {
       const values = dashboardRowValues(row);
       return [
-        row.category,
+        categoryDisplayName(row.category),
         row.name,
         row.packType ?? '',
         row.unitsInPack !== null ? String(row.unitsInPack) : '',
@@ -1824,7 +1825,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                       style={[styles.categoryChip, active && styles.categoryChipActive]}
                       onPress={() => setNewProductCategory(category)}
                     >
-                      <Text style={[styles.categoryChipText, active && styles.categoryChipTextActive]}>{category}</Text>
+                      <Text style={[styles.categoryChipText, active && styles.categoryChipTextActive]}>{categoryDisplayName(category, activeSubcategories)}</Text>
                     </Pressable>
                   );
                 })}
@@ -1984,7 +1985,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
             <Text style={styles.modalTitle}>{isMarkdown ? 'Прошлая уценка' : 'Прошлая инвентаризация'}</Text>
             {previousInventory && (
               <Text style={styles.modalMeta}>
-                {previousInventory.businessCategory} · {formatDate(previousInventory.dayDate)} · отправлено {formatInventorySubmissionDateTime(previousInventory.submittedAt)}
+                {categoryDisplayName(previousInventory.businessCategory)} · {formatDate(previousInventory.dayDate)} · отправлено {formatInventorySubmissionDateTime(previousInventory.submittedAt)}
               </Text>
             )}
             <View style={styles.previousInventoryHeaderRow}>

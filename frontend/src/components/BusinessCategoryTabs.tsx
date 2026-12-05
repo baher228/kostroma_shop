@@ -1,5 +1,5 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { BUSINESS_CATEGORIES } from '../constants/dashboard';
+import { BUSINESS_CATEGORIES, categoryDisplayName } from '../constants/dashboard';
 import { BusinessCategory } from '../types/models';
 
 type BusinessCategoryTabsProps = {
@@ -17,7 +17,7 @@ export const BusinessCategoryTabs = ({ active, onSelect }: BusinessCategoryTabsP
           style={[categoryTabStyles.tab, isActive && categoryTabStyles.tabActive]}
           onPress={() => onSelect(category)}
         >
-          <Text style={[categoryTabStyles.text, isActive && categoryTabStyles.textActive]}>{category}</Text>
+          <Text style={[categoryTabStyles.text, isActive && categoryTabStyles.textActive]}>{categoryDisplayName(category)}</Text>
         </Pressable>
       );
     })}

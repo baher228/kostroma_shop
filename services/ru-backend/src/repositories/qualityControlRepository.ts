@@ -289,8 +289,23 @@ export class QualityControlRepository {
     return mapMedia(result.rows[0]);
   }
 
-  async claimJob(maxAttempts: number, leaseMs: number): Promise<QcJob | null> {
+  async claimJob(maxAttempts: number, leaseMs: number, nexaraRecordingsFrom: string | null = null): Promise<QcJob | null> {
     return this.transaction(async client => {
+      if (nexaraRecordingsFrom) {
+        await client.query(`WITH excluded AS (
+          SELECT j.id FROM qc_processing_jobs j JOIN qc_sessions s ON s.id=j.session_id
+          WHERE j.stage='transcription' AND s.started_at<$1::timestamptz
+            AND (j.status='queued' OR (j.status='running' AND j.lease_expires_at<NOW()))
+          FOR UPDATE OF j SKIP LOCKED
+        ), skipped AS (
+          UPDATE qc_processing_jobs j SET status='failed',error_code='NEXARA_RECORDING_BEFORE_CUTOFF',
+            error_message='Recording started before the Nexara cutoff.',lease_token=NULL,lease_expires_at=NULL,
+            completed_at=NOW(),updated_at=NOW()
+          FROM excluded e WHERE j.id=e.id RETURNING j.session_id
+        )
+        UPDATE qc_sessions s SET status='transcription_failed',updated_at=NOW()
+        FROM skipped WHERE s.id=skipped.session_id`, [nexaraRecordingsFrom]);
+      }
       const exhausted = await client.query(`UPDATE qc_processing_jobs SET status='failed',error_code='PROCESSING_LEASE_EXPIRED',
         error_message='Processing lease expired after the last attempt.',lease_token=NULL,lease_expires_at=NULL,completed_at=NOW(),updated_at=NOW()
         WHERE status='running' AND lease_expires_at<NOW() AND attempt >= $1 RETURNING session_id,stage`, [maxAttempts]);
@@ -301,9 +316,12 @@ export class QualityControlRepository {
           WHERE session_id=$1 AND type='audio' AND pinned_at IS NULL AND deleted_at IS NULL`,
         [r.session_id, qcConfig.retentionBadHours * 60 * 60 * 1000]);
       }
-      const result = await client.query(`SELECT * FROM qc_processing_jobs
-        WHERE (status='queued' AND available_at<=NOW()) OR (status='running' AND lease_expires_at<NOW() AND attempt<$1)
-        ORDER BY available_at,created_at,id FOR UPDATE SKIP LOCKED LIMIT 1`, [maxAttempts]);
+      const result = await client.query(`SELECT j.* FROM qc_processing_jobs j
+        JOIN qc_sessions s ON s.id=j.session_id
+        WHERE ((j.status='queued' AND j.available_at<=NOW())
+          OR (j.status='running' AND j.lease_expires_at<NOW() AND j.attempt<$1))
+          AND (j.stage<>'transcription' OR $2::timestamptz IS NULL OR s.started_at >= $2::timestamptz)
+        ORDER BY j.available_at,j.created_at,j.id FOR UPDATE OF j SKIP LOCKED LIMIT 1`, [maxAttempts, nexaraRecordingsFrom]);
       if (!result.rows[0]) return null;
       const r = result.rows[0];
       const token = randomUUID();

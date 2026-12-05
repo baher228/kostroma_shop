@@ -98,6 +98,23 @@ test('a failed restart is retried after a delay, with no second download', async
   assert.deepEqual(calls, ['reload error']);
 });
 
+test('a restart deferred by Android stays ready for the next idle check', async () => {
+  let recording = true;
+  let attempts = 0;
+  const { updater, state, calls } = setup({ reload: async () => {
+    attempts++;
+    return !recording;
+  } });
+  state.pending = true;
+  state.now = IDLE_BEFORE_RELOAD_MS;
+  assert.equal(await updater.applyManually(), false);
+  recording = false;
+  await updater.applyIfIdle();
+  await updater.applyIfIdle();
+  assert.equal(attempts, 2);
+  assert.deepEqual(calls, []);
+});
+
 test('a rollback directive is fetched and applied even though it is not a new bundle', async () => {
   const { updater, calls, state } = setup({
     check: async () => ({ isAvailable: false, isRollBackToEmbedded: true }),

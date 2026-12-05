@@ -10,7 +10,7 @@ type UpdateActions = {
   getStatus: () => UpdateStatus;
   check: () => Promise<{ isAvailable: boolean; isRollBackToEmbedded?: boolean }>;
   download: () => Promise<{ isNew: boolean; isRollBackToEmbedded?: boolean }>;
-  reload: () => Promise<void>;
+  reload: () => Promise<boolean | void>;
   onError: (step: 'check' | 'reload', error: unknown) => void;
 };
 
@@ -33,7 +33,10 @@ export const createAutoAppUpdate = (actions: UpdateActions) => {
 
     reloading = true;
     try {
-      await actions.reload();
+      if (await actions.reload() === false) {
+        reloading = false;
+        return false;
+      }
       return true;
     } catch (error) {
       retryReloadAt = actions.now() + RETRY_RELOAD_MS;

@@ -160,9 +160,11 @@ class AudioQcVadService : Service(), VadStateMachineListener {
       runCatching { engine?.close() }
       engine = null
       stateMachine = null
-      segmentWriter?.abort()
-      segmentWriter = null
-      segmentId = null
+      try {
+        segmentWriter?.abort()
+      } finally {
+        releaseSegment()
+      }
       if (shouldStopService) stopSelf()
     }
   }
@@ -202,11 +204,12 @@ class AudioQcVadService : Service(), VadStateMachineListener {
 
   override fun onSegmentStarted(preRoll: List<VadAudioFrame>) {
     val id = "aqc_vad_${System.currentTimeMillis().toString(36)}_${UUID.randomUUID().toString().take(8)}"
+    if (!restartGuard.tryStartSegment()) return
+    segmentId = id
     val directory = File(filesDir, AUDIO_DIRECTORY)
     val writer = SegmentWriter(directory, id, config.sampleRate)
-    preRoll.forEach { writer.append(it.samples) }
-    segmentId = id
     segmentWriter = writer
+    preRoll.forEach { writer.append(it.samples) }
     val preRollSamples = preRoll.sumOf { it.samples.size }
     segmentStartedAtMs = System.currentTimeMillis() - (preRollSamples * 1000L / config.sampleRate)
     Log.i(TAG, "segment started: id=$id preRollFrames=${preRoll.size}")
@@ -219,8 +222,28 @@ class AudioQcVadService : Service(), VadStateMachineListener {
   override fun onSegmentFinalized(durationSec: Double, speechRatio: Double, forced: Boolean) {
     val writer = segmentWriter ?: return
     val id = segmentId ?: return
+    try {
+      finalizeSegment(writer, id, durationSec, speechRatio, forced)
+    } finally {
+      releaseSegment()
+    }
+  }
+
+  private fun releaseSegment() {
     segmentWriter = null
-    segmentId = null
+    if (segmentId != null) {
+      segmentId = null
+      restartGuard.finishSegment()
+    }
+  }
+
+  private fun finalizeSegment(
+    writer: SegmentWriter,
+    id: String,
+    durationSec: Double,
+    speechRatio: Double,
+    forced: Boolean
+  ) {
     val endedAtMs = System.currentTimeMillis()
     val result = writer.finalizeFile(config.minSegmentDurationSec)
     engine?.reset()
@@ -307,6 +330,10 @@ class AudioQcVadService : Service(), VadStateMachineListener {
   }
 
   companion object {
+    private val restartGuard = AudioQcVadRestartGuard()
+
+    fun restartIfIdle(restart: () -> Unit): Boolean = restartGuard.restartIfIdle(restart)
+
     const val ACTION_START = "com.gringobochka.analitika.audioqc.START"
     const val ACTION_STOP = "com.gringobochka.analitika.audioqc.STOP"
     private const val AUDIO_DIRECTORY = "audio-qc"

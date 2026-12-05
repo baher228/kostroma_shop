@@ -15,7 +15,7 @@ export const AutoAppUpdateContext = createContext<{
 } | null>(null);
 
 const tabletRestart = Platform.OS === 'android'
-  ? requireOptionalNativeModule<{ restart: () => Promise<void> }>('TabletRestart')
+  ? requireOptionalNativeModule<{ restart: () => Promise<boolean> }>('TabletRestart')
   : null;
 
 // Native dialogs and drafts can remain open even with the keyboard hidden.

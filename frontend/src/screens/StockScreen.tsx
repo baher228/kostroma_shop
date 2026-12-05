@@ -360,7 +360,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
   const [newProductMinStockUnits, setNewProductMinStockUnits] = useState('');
   const [newProductMaxStockUnits, setNewProductMaxStockUnits] = useState('');
   const [addingProduct, setAddingProduct] = useState(false);
-  const { checkingUpdate, checkForAppUpdate, applyAppUpdate, versionDetail, updateAvailable } = useAppUpdate();
+  const { checkingUpdate, checkForAppUpdate, versionDetail, updateAvailable, updateReady } = useAppUpdate();
   const homePreferences = useHomePreferences(session.user.id);
   const fontScale = fontScaleFor(homePreferences.fontSize);
 
@@ -1645,7 +1645,9 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
           fontScale={fontScale}
           refreshKey={taskNotificationVersion}
           updateAvailable={updateAvailable}
-          onApplyUpdate={() => void applyAppUpdate()}
+          updateReady={updateReady}
+          checkingUpdate={checkingUpdate}
+          onApplyUpdate={() => void checkForAppUpdate()}
           onOpenSection={setActiveTab}
           onSearchProducts={(nextQuery) => {
             setQuery(nextQuery);
@@ -1663,6 +1665,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
           fontSize={homePreferences.fontSize}
           versionDetail={versionDetail}
           updateAvailable={updateAvailable}
+          updateReady={updateReady}
           checkingUpdate={checkingUpdate}
           onCheckUpdate={() => void checkForAppUpdate()}
           onChangeFontSize={homePreferences.setFontSize}

@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { Alert, Platform } from 'react-native';
 import * as Updates from 'expo-updates';
+import { AutoAppUpdateContext } from './useAutoAppUpdate';
 
 const pad = (value: number) => String(value).padStart(2, '0');
 
@@ -15,27 +16,34 @@ const installedVersionDetail = () => installedVersionLabel()?.replace(/^Верс
 
 export const useAppUpdate = () => {
   const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const { isUpdateAvailable, isUpdatePending } = Updates.useUpdates();
+  const { isUpdateAvailable, isUpdatePending, isChecking, isDownloading, isRestarting } = Updates.useUpdates();
+  const actions = useContext(AutoAppUpdateContext);
 
   const checkForAppUpdate = async () => {
-    if (Platform.OS === 'web' || !Updates.isEnabled) {
+    if (Platform.OS === 'web' || !Updates.isEnabled || __DEV__ || !actions) {
       Alert.alert('Обновления приложения', 'OTA-обновления доступны только в установленном приложении.');
+      return;
+    }
+
+    if (isUpdatePending) {
+      try {
+        if (!await actions.applyManually()) {
+          Alert.alert('Обновление готово', 'Закройте диалоги и завершите текущие действия, затем нажмите «Перезапустить».');
+        }
+      } catch (error) {
+        Alert.alert('Не удалось перезапустить приложение', error instanceof Error ? error.message : 'Попробуйте снова.');
+      }
       return;
     }
 
     try {
       setCheckingUpdate(true);
-      const update = await Updates.checkForUpdateAsync();
-      if (!update.isAvailable) {
+      const result = await actions.prepareUpdate();
+      if (result === 'current') {
         Alert.alert('Обновления приложения', 'Установлена последняя версия.');
-        return;
+      } else if (result === 'ready') {
+        Alert.alert('Обновление готово', 'Нажмите «Перезапустить», чтобы открыть новую версию приложения.');
       }
-
-      await Updates.fetchUpdateAsync();
-      Alert.alert('Обновление готово', 'Перезапустить приложение, чтобы применить обновление?', [
-        { text: 'Позже', style: 'cancel' },
-        { text: 'Перезапустить', onPress: () => void Updates.reloadAsync() },
-      ]);
     } catch (updateError) {
       Alert.alert('Не удалось проверить обновление', updateError instanceof Error ? updateError.message : 'Server error.');
     } finally {
@@ -43,20 +51,12 @@ export const useAppUpdate = () => {
     }
   };
 
-  const applyAppUpdate = async () => {
-    if (isUpdatePending) {
-      await Updates.reloadAsync();
-      return;
-    }
-    await checkForAppUpdate();
-  };
-
   return {
-    checkingUpdate,
-    applyAppUpdate,
+    checkingUpdate: checkingUpdate || isChecking || isDownloading || isRestarting,
     checkForAppUpdate,
     versionLabel: installedVersionLabel(),
     versionDetail: installedVersionDetail(),
     updateAvailable: isUpdateAvailable || isUpdatePending,
+    updateReady: isUpdatePending,
   };
 };

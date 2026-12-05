@@ -14,6 +14,8 @@ type HomePanelProps = {
   fontScale: number;
   refreshKey: number;
   updateAvailable: boolean;
+  updateReady: boolean;
+  checkingUpdate: boolean;
   onApplyUpdate: () => void;
   onOpenSection: (key: HomeSectionKey) => void;
   onSearchProducts: (query: string) => void;
@@ -25,6 +27,8 @@ export const HomePanel = ({
   fontScale,
   refreshKey,
   updateAvailable,
+  updateReady,
+  checkingUpdate,
   onApplyUpdate,
   onOpenSection,
   onSearchProducts,
@@ -111,10 +115,14 @@ export const HomePanel = ({
           <View style={styles.banner}>
             <View style={styles.bannerText}>
               <Text style={[styles.bannerTitle, { fontSize: fs(17) }]}>Доступно обновление</Text>
-              <Text style={[styles.bannerSubtitle, { fontSize: fs(16) }]}>Новая версия приложения готова</Text>
+              <Text style={[styles.bannerSubtitle, { fontSize: fs(16) }]}>
+                {updateReady ? 'Новая версия приложения готова' : 'Скачайте новую версию приложения'}
+              </Text>
             </View>
-            <Pressable accessibilityRole="button" style={styles.bannerButton} onPress={onApplyUpdate}>
-              <Text style={[styles.bannerButtonText, { fontSize: fs(17) }]}>Обновить</Text>
+            <Pressable accessibilityRole="button" style={styles.bannerButton} onPress={onApplyUpdate} disabled={checkingUpdate}>
+              <Text style={[styles.bannerButtonText, { fontSize: fs(17) }]}>
+                {checkingUpdate ? 'Проверка...' : updateReady ? 'Перезапустить' : 'Обновить'}
+              </Text>
             </Pressable>
           </View>
         )}

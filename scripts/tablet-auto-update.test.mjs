@@ -98,6 +98,23 @@ test('a failed restart is retried after a delay, with no second download', async
   assert.deepEqual(calls, ['reload error']);
 });
 
+test('a restart deferred by Android stays ready for the next idle check', async () => {
+  let recording = true;
+  let attempts = 0;
+  const { updater, state, calls } = setup({ reload: async () => {
+    attempts++;
+    return !recording;
+  } });
+  state.pending = true;
+  state.now = IDLE_BEFORE_RELOAD_MS;
+  assert.equal(await updater.applyManually(), false);
+  recording = false;
+  await updater.applyIfIdle();
+  await updater.applyIfIdle();
+  assert.equal(attempts, 2);
+  assert.deepEqual(calls, []);
+});
+
 test('a rollback directive is fetched and applied even though it is not a new bundle', async () => {
   const { updater, calls, state } = setup({
     check: async () => ({ isAvailable: false, isRollBackToEmbedded: true }),
@@ -107,4 +124,49 @@ test('a rollback directive is fetched and applied even though it is not a new bu
   state.now = IDLE_BEFORE_RELOAD_MS;
   await updater.applyIfIdle();
   assert.deepEqual(calls, ['reload']);
+});
+
+test('a manual restart bypasses the idle timer but still respects open work and background state', async () => {
+  const { updater, state, calls } = setup();
+  state.pending = true;
+  state.canReload = false;
+  assert.equal(await updater.applyManually(), false);
+  state.canReload = true;
+  state.foreground = false;
+  assert.equal(await updater.applyManually(), false);
+  state.foreground = true;
+  assert.equal(await updater.applyManually(), true);
+  assert.deepEqual(calls, ['reload']);
+});
+
+test('manual and automatic paths share a single restart attempt', async () => {
+  let finishReload;
+  let reloads = 0;
+  const { updater, state } = setup({ reload: () => {
+    reloads++;
+    return new Promise((resolve) => { finishReload = resolve; });
+  } });
+  state.pending = true;
+  state.now = IDLE_BEFORE_RELOAD_MS;
+  const inFlight = updater.applyIfIdle();
+  assert.equal(await updater.applyManually(), false);
+  assert.equal(await updater.prepareUpdate(), 'busy');
+  finishReload();
+  await inFlight;
+  assert.equal(reloads, 1);
+});
+
+test('a manual download shares the automatic check lock and can restart from the downloaded bundle', async () => {
+  let finishDownload;
+  const { updater, calls } = setup({ download: () =>
+    new Promise((resolve) => { finishDownload = resolve; }),
+  });
+  const manualCheck = updater.prepareUpdate();
+  await Promise.resolve();
+  await updater.check();
+  assert.equal(await updater.applyManually(), false);
+  finishDownload({ isNew: true });
+  assert.equal(await manualCheck, 'ready');
+  assert.equal(await updater.applyManually(), true);
+  assert.deepEqual(calls, ['check', 'reload']);
 });

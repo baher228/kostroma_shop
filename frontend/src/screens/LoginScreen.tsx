@@ -16,7 +16,7 @@ export const LoginScreen = ({ onSubmit }: LoginScreenProps) => {
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const { checkingUpdate, checkForAppUpdate } = useAppUpdate();
+  const { checkingUpdate, checkForAppUpdate, updateReady } = useAppUpdate();
   useBlockAutoAppUpdate(submitting || Boolean(username || password));
 
   const handleSubmit = async () => {
@@ -86,7 +86,7 @@ export const LoginScreen = ({ onSubmit }: LoginScreenProps) => {
             onPress={() => void checkForAppUpdate()}
             disabled={checkingUpdate}
           >
-            <Text style={styles.updateButtonText}>{checkingUpdate ? 'Проверка...' : 'Обновить'}</Text>
+            <Text style={styles.updateButtonText}>{checkingUpdate ? 'Проверка...' : updateReady ? 'Перезапустить' : 'Обновить'}</Text>
           </Pressable>
           <TabletApkDownloadLink style={styles.downloadLink} />
         </View>

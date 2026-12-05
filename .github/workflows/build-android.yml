@@ -24,12 +24,14 @@ on:
       - 'package-lock.json'
       - 'frontend/**'
       - 'modules/audio-qc-vad/**'
+      - 'modules/tablet-restart/**'
       - 'scripts/prepare-audio-qc-vad.mjs'
       - '.npmrc'
       - 'worker-app/**'
       - 'shared/**'
       - 'assets/**'
       - 'withCleartextTraffic.js'
+      - 'withTabletRestart.js'
 
 # Build and publish on one runner so deployment does not depend on artifact quota.
 concurrency:

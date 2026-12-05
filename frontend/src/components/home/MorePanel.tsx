@@ -14,6 +14,7 @@ type MorePanelProps = {
   fontSize: HomeFontSize;
   versionDetail: string | null;
   updateAvailable: boolean;
+  updateReady: boolean;
   checkingUpdate: boolean;
   onCheckUpdate: () => void;
   onChangeFontSize: (size: HomeFontSize) => void;
@@ -32,6 +33,7 @@ export const MorePanel = ({
   fontSize,
   versionDetail,
   updateAvailable,
+  updateReady,
   checkingUpdate,
   onCheckUpdate,
   onChangeFontSize,
@@ -79,7 +81,7 @@ export const MorePanel = ({
             disabled={checkingUpdate}
             onPress={onCheckUpdate}
           >
-            <Text style={[styles.outlineButtonText, { fontSize: fs(17) }]}>{checkingUpdate ? 'Проверка...' : 'Проверить'}</Text>
+            <Text style={[styles.outlineButtonText, { fontSize: fs(17) }]}>{checkingUpdate ? 'Проверка...' : updateReady ? 'Перезапустить' : 'Проверить'}</Text>
           </Pressable>
         </View>
         <TabletApkDownloadLink fontSize={fs(18)} style={styles.downloadRow} />

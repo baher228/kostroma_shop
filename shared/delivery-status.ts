@@ -52,6 +52,21 @@ export const isDeliveryDay = (schedule: DeliverySchedule, dateKey: string): bool
 /** 390 → "6:30" */
 export const formatClockMinutes = (minutes: number): string => `${Math.floor(minutes / 60)}:${pad(minutes % 60)}`;
 
+/** 0–600 → "до 10:00", 420–480 → "7:00–8:00" */
+export const formatDeliveryWindow = (schedule: DeliverySchedule): string =>
+  schedule.windowStartMinutes === 0
+    ? `до ${formatClockMinutes(schedule.windowEndMinutes)}`
+    : `${formatClockMinutes(schedule.windowStartMinutes)}–${formatClockMinutes(schedule.windowEndMinutes)}`;
+
+/** Window text for a date, noting a schedule that only starts later; null when no schedule is set. */
+export const deliveryWindowLabel = (schedule: DeliverySchedule, dateKey: string): string | null => {
+  if (!schedule.weekdays.length) return null;
+  const window = formatDeliveryWindow(schedule);
+  if (!schedule.scheduleStartsOn || dateKey >= schedule.scheduleStartsOn) return window;
+  const [, month, day] = schedule.scheduleStartsOn.split('-');
+  return `${window}, с ${day}.${month}`;
+};
+
 /** "6:30" / "06:30" → 390 */
 export const parseClockMinutes = (raw: string): number | null => {
   const match = /^(\d{1,2}):(\d{2})$/.exec(raw.trim());

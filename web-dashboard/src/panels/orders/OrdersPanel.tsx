@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
 import { Feedback, PageHeader, RefreshButton } from '../../components/ui';
-import { BUSINESS_CATEGORIES, DEFAULT_BUSINESS_CATEGORY, MACHINE_NUMBERS, PRODUCT_CATEGORIES, type MachineGroup } from '../../dashboardConfig';
+import { BUSINESS_CATEGORIES, categoryDisplayName, DEFAULT_BUSINESS_CATEGORY, MACHINE_NUMBERS, PRODUCT_CATEGORIES, type MachineGroup } from '../../dashboardConfig';
 import {
   formatDateLabel,
   formatWeekdayLabel,
@@ -81,7 +81,7 @@ export const OrdersPanel = ({ session }: { session: Session }) => {
       return;
     }
     if (activeBusinessCategory === 'Деликатесы' && !isDelicaciesOrderDate(inputDate)) {
-      setError('По воскресеньям поставки деликатесов нет.');
+      setError('По воскресеньям поставки МГ нет.');
       return;
     }
     void load(inputDate);
@@ -164,7 +164,7 @@ export const OrdersPanel = ({ session }: { session: Session }) => {
       return;
     }
     if (activeBusinessCategory === 'Деликатесы' && !isDelicaciesOrderDate(inputDate)) {
-      setError('По воскресеньям поставки деликатесов нет.');
+      setError('По воскресеньям поставки МГ нет.');
       return;
     }
 
@@ -301,7 +301,7 @@ export const OrdersPanel = ({ session }: { session: Session }) => {
               setActiveBusinessCategory(category);
             }}
           >
-            {category}
+            {categoryDisplayName(category)}
           </button>
         ))}
       </div>

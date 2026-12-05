@@ -1,5 +1,8 @@
 export const BUSINESS_CATEGORIES = ['Хлеб', 'Молоко', 'Деликатесы', 'Сыр', 'Мороженое', 'Курица'] as const;
 export type BusinessCategory = (typeof BUSINESS_CATEGORIES)[number];
+// Keep API/storage category keys stable while using the current name in the UI.
+export const categoryDisplayName = (category: string): string =>
+  category === 'Деликатесы' ? 'МГ' : category;
 export const DEFAULT_BUSINESS_CATEGORY: BusinessCategory = 'Молоко';
 
 export const PRODUCT_CATEGORIES = ['Йогурты', 'Кефир, Ряженка, Снежок', 'Молоко', 'Сметана', 'Творог'] as const;

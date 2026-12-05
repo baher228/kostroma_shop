@@ -1825,7 +1825,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                       style={[styles.categoryChip, active && styles.categoryChipActive]}
                       onPress={() => setNewProductCategory(category)}
                     >
-                      <Text style={[styles.categoryChipText, active && styles.categoryChipTextActive]}>{categoryDisplayName(category)}</Text>
+                      <Text style={[styles.categoryChipText, active && styles.categoryChipTextActive]}>{categoryDisplayName(category, activeSubcategories)}</Text>
                     </Pressable>
                   );
                 })}

@@ -1219,7 +1219,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
           <form className="modal-form product-modal-form" onSubmit={createProduct}>
             <input placeholder="Название товара" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
             <select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value as ProductCategory })}>
-              {activeSubcategories.map((category) => <option key={category} value={category}>{categoryDisplayName(category)}</option>)}
+              {activeSubcategories.map((category) => <option key={category} value={category}>{categoryDisplayName(category, activeSubcategories)}</option>)}
             </select>
             <div className="manager-button-row">
               <input placeholder="Новая подкатегория" value={newSubcategoryName} onChange={(event) => setNewSubcategoryName(event.target.value)} />
@@ -1228,7 +1228,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
             <div className="manager-button-row">
               {activeSubcategories.map((category) => (
                 <button key={category} type="button" className="secondary" onClick={() => void removeSubcategory(category)}>
-                  Удалить {categoryDisplayName(category)}
+                  Удалить {categoryDisplayName(category, activeSubcategories)}
                 </button>
               ))}
             </div>
@@ -1253,7 +1253,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
             <label className="product-edit-field"><span>Название</span><input placeholder="Название товара" value={editForm.name} onChange={(event) => setEditForm({ ...editForm, name: event.target.value })} /></label>
             <label className="product-edit-field"><span>Подкатегория</span><select value={editForm.category} onChange={(event) => setEditForm({ ...editForm, category: event.target.value as ProductCategory })}>
               {(activeSubcategories.includes(editForm.category) ? activeSubcategories : [editForm.category, ...activeSubcategories])
-                .map((category) => <option key={category} value={category}>{categoryDisplayName(category)}</option>)}
+                .map((category) => <option key={category} value={category}>{categoryDisplayName(category, activeSubcategories)}</option>)}
             </select></label>
             <label className="product-edit-field"><span>Тип упаковки</span><input placeholder="Тип упаковки" value={editForm.packType} onChange={(event) => setEditForm({ ...editForm, packType: event.target.value })} /></label>
             <label className="product-edit-field"><span>Штук в упаковке</span><NumberInput label="Штук в упаковке" value={editForm.unitsInPack} onChange={(value) => setEditForm({ ...editForm, unitsInPack: intOrZero(value) })} /></label>

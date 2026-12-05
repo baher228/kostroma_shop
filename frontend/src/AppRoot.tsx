@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { ActivityIndicator, Platform, SafeAreaView, StatusBar as NativeStatusBar, StyleSheet, Text, View } from 'react-native';
 import { AuthProvider, useAuth } from './auth/AuthProvider';
 import { AudioQcProvider } from './features/audioQc/AudioQcProvider';
@@ -32,10 +33,14 @@ const AppContent = () => {
 };
 
 export const AppRoot = () => {
-  const { markActivity, blockReload } = useAutoAppUpdate();
+  const { markActivity, blockReload, prepareUpdate, applyManually } = useAutoAppUpdate();
+  const updateActions = useMemo(
+    () => ({ blockReload, prepareUpdate, applyManually }),
+    [blockReload, prepareUpdate, applyManually],
+  );
   return (
     <View style={styles.root} onTouchStart={markActivity} onTouchMove={markActivity} onTouchEnd={markActivity}>
-      <AutoAppUpdateContext.Provider value={blockReload}>
+      <AutoAppUpdateContext.Provider value={updateActions}>
         <AuthProvider>
           <AppContent />
         </AuthProvider>

@@ -13,7 +13,9 @@ type AudioQcProviderProps = {
 
 export const AudioQcProvider = ({ session, children }: AudioQcProviderProps) => {
   const value = useAudioQcController(session);
-  useBlockAutoAppUpdate(value.isRecording || value.isPolicySaving, { markReleaseAsActivity: false });
+  useBlockAutoAppUpdate(value.isRecording || value.activityStatus === 'finalizing' || value.isPolicySaving, {
+    markReleaseAsActivity: false,
+  });
   return <AudioQcContext.Provider value={value}>{children}</AudioQcContext.Provider>;
 };
 

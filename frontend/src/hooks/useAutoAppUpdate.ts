@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef } from 'react';
+import { requireOptionalNativeModule } from 'expo-modules-core';
 import { AppState, Keyboard, Platform } from 'react-native';
 import * as Updates from 'expo-updates';
 import { createAutoAppUpdate } from './autoAppUpdate';
@@ -6,11 +7,20 @@ import { createAutoAppUpdate } from './autoAppUpdate';
 const CHECK_INTERVAL_MS = 5 * 60_000;
 const IDLE_CHECK_INTERVAL_MS = 30_000;
 
-export const AutoAppUpdateContext = createContext<((markReleaseAsActivity: boolean) => () => void) | null>(null);
+type UpdateController = ReturnType<typeof createAutoAppUpdate>;
+export const AutoAppUpdateContext = createContext<{
+  blockReload: (markReleaseAsActivity: boolean) => () => void;
+  prepareUpdate: UpdateController['prepareUpdate'];
+  applyManually: UpdateController['applyManually'];
+} | null>(null);
+
+const tabletRestart = Platform.OS === 'android'
+  ? requireOptionalNativeModule<{ restart: () => Promise<void> }>('TabletRestart')
+  : null;
 
 // Native dialogs and drafts can remain open even with the keyboard hidden.
 export const useBlockAutoAppUpdate = (blocked: boolean, { markReleaseAsActivity = true } = {}) => {
-  const block = useContext(AutoAppUpdateContext);
+  const block = useContext(AutoAppUpdateContext)?.blockReload;
   useLayoutEffect(() => {
     if (blocked) return block?.(markReleaseAsActivity);
   }, [blocked, block, markReleaseAsActivity]);
@@ -20,7 +30,7 @@ export const useAutoAppUpdate = () => {
   const { isUpdatePending, isStartupProcedureRunning, isChecking, isDownloading, isRestarting } = Updates.useUpdates();
   const busy = isStartupProcedureRunning || isChecking || isDownloading || isRestarting;
   const status = useRef({ pending: isUpdatePending, busy });
-  const updater = useRef<ReturnType<typeof createAutoAppUpdate> | null>(null);
+  const updater = useRef<UpdateController | null>(null);
   const blockers = useRef(0);
 
   useLayoutEffect(() => {
@@ -38,7 +48,8 @@ export const useAutoAppUpdate = () => {
       getStatus: () => status.current,
       check: Updates.checkForUpdateAsync,
       download: Updates.fetchUpdateAsync,
-      reload: Updates.reloadAsync,
+      // An Android process restart lets Expo select the downloaded update on a clean launch.
+      reload: () => tabletRestart ? tabletRestart.restart() : Updates.reloadAsync(),
       onError: (step, error) => console.warn(
         step === 'check' ? 'Failed to check for app update' : 'Failed to apply app update', error,
       ),
@@ -78,5 +89,7 @@ export const useAutoAppUpdate = () => {
       if (markReleaseAsActivity) updater.current?.markActivity();
     };
   }, []);
-  return { markActivity, blockReload };
+  const prepareUpdate = useCallback(async () => updater.current?.prepareUpdate() ?? 'busy', []);
+  const applyManually = useCallback(async () => updater.current?.applyManually() ?? false, []);
+  return { markActivity, blockReload, prepareUpdate, applyManually };
 };

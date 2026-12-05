@@ -357,6 +357,48 @@ test('QC job lease token fences stale repeated delivery and creates one downstre
   assert.equal((await db.query("SELECT COUNT(*)::int AS count FROM qc_processing_jobs WHERE session_id=$1 AND stage='analysis'", [session.id])).rows[0].count, 1);
 });
 
+test('QC worker sends audio to Nexara only if recording began at or after the configured cutoff', async () => {
+  const repository = new QualityControlRepository(db);
+  const storage = { bucket: 'test', async put() {}, async get() { return wav(); } };
+  const service = new QualityControlService(repository, storage, 1024);
+  const audio = wav();
+  const cutoff = '2026-12-05T00:00:00+03:00';
+  const sent = [];
+  const worker = new QualityControlWorker({ repository, storage, nexaraRecordingsFrom: cutoff,
+    stt: { async transcribe({ sessionId }) {
+      sent.push(sessionId);
+      throw new QcError('TEST_PROVIDER_ERROR', 'Test provider error.');
+    } },
+    analysis: {}, maxAttempts: 3, retryBaseMs: 1, leaseMs: 60_000, pollIntervalMs: 50 });
+  const enqueue = async (label, startedAt) => {
+    const session = await repository.createSession(manager, { shopId: 'shop_main',
+      externalSessionId: `cutoff-${label}`, startedAt });
+    await service.uploadAudio(manager, session.id, { originalname: 'sample.wav', mimetype: 'audio/wav', buffer: audio, size: audio.length });
+    return session.id;
+  };
+
+  const retry = await enqueue('retry', '2026-12-04T20:59:58Z');
+  await db.query(`UPDATE qc_processing_jobs SET status='running',attempt=1,lease_token='expired',
+    lease_expires_at=NOW()-INTERVAL '1 second' WHERE session_id=$1`, [retry]);
+  const boundary = await enqueue('boundary', '2026-12-04T21:00:00Z');
+  const lateUpload = await enqueue('late-upload', '2026-12-04T20:59:59Z');
+  try {
+    await db.query(`UPDATE qc_processing_jobs SET available_at=CASE WHEN session_id=$1
+      THEN '2000-01-02'::timestamptz ELSE '2000-01-01'::timestamptz END
+      WHERE session_id IN ($1,$2,$3)`, [boundary, lateUpload, retry]);
+    assert.equal(await worker.runOnce(), true);
+    assert.deepEqual(sent, [boundary]);
+    for (const [id, attempt] of [[lateUpload, 0], [retry, 1]]) {
+      const { latestJob } = await repository.getStatus(manager, id);
+      assert.equal(latestJob.attempt, attempt);
+      assert.equal(latestJob.status, 'failed');
+      assert.equal(latestJob.errorCode, 'NEXARA_RECORDING_BEFORE_CUTOFF');
+    }
+  } finally {
+    await db.query('DELETE FROM qc_sessions WHERE id IN ($1,$2,$3)', [retry, boundary, lateUpload]);
+  }
+});
+
 test('QC MinIO adapter uses the existing private bucket with bounded S3 operations', async () => {
   const storage = new MinioQcStorage({ endpoint: 'http://minio.internal:9000', accessKey: 'key', secretKey: 'secret',
     bucket: 'existing-audio', region: 'us-east-1', maxAudioBytes: 10, timeoutMs: 25 });

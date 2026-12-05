@@ -1,6 +1,7 @@
 import '../config/config';
 import { readFileSync } from 'node:fs';
 import { createSecureContext } from 'node:tls';
+import { z } from 'zod';
 
 const boolean = (name: string, fallback: boolean): boolean => {
   const raw = process.env[name];
@@ -48,6 +49,7 @@ export const qcConfig = {
   nexaraBaseUrl: process.env.NEXARA_BASE_URL || 'https://api.nexara.ru/v1',
   nexaraModel: process.env.NEXARA_MODEL || '',
   nexaraTimeoutMs: integer('NEXARA_TIMEOUT_MS', 600_000),
+  nexaraRecordingsFrom: process.env.NEXARA_RECORDINGS_FROM || null,
   llmProvider: process.env.QC_LLM_PROVIDER || 'gigachat',
   gigachatAuthKey: process.env.GIGACHAT_AUTH_KEY || process.env.AUTH_KEY || '',
   gigachatScope: process.env.GIGACHAT_SCOPE || process.env.SCOPE || 'GIGACHAT_API_PERS',
@@ -77,6 +79,10 @@ export const validateQcConfig = () => {
   if (qcConfig.workerEnabled) {
     if (qcConfig.sttProvider !== 'nexara' || qcConfig.llmProvider !== 'gigachat') throw new Error('Unsupported QC provider');
     validateEndpoint('NEXARA_BASE_URL', qcConfig.nexaraBaseUrl);
+    const from = qcConfig.nexaraRecordingsFrom;
+    if (from && !z.iso.datetime({ offset: true }).safeParse(from).success) {
+      throw new Error('Invalid NEXARA_RECORDINGS_FROM: expected an ISO timestamp with a time zone');
+    }
     validateEndpoint('GIGACHAT_BASE_URL', qcConfig.gigachatBaseUrl);
     validateEndpoint('GIGACHAT_AUTH_URL', qcConfig.gigachatAuthUrl);
     if (qcConfig.gigachatCaBundlePath) {

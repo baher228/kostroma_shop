@@ -19,8 +19,7 @@ object AudioQcVadPendingStore {
       if (current.optString("localRecordingId") != id) next.put(current)
     }
     next.put(bundleToJson(segment))
-    // Keep the segment recoverable when the process restarts before JS reads the event.
-    check(editSegments(context, next).commit()) { "Unable to persist finalized audio segment." }
+    writeJson(context, next)
   }
 
   @Synchronized
@@ -37,7 +36,14 @@ object AudioQcVadPendingStore {
       val current = items.getJSONObject(index)
       if (current.optString("localRecordingId") != localRecordingId) next.put(current)
     }
-    editSegments(context, next).apply()
+    writeJson(context, next)
+  }
+
+  @Synchronized
+  fun flush(context: Context): Boolean {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val segments = prefs.getString(KEY_SEGMENTS, null) ?: return true
+    return prefs.edit().putString(KEY_SEGMENTS, segments).commit()
   }
 
   private fun readJson(context: Context): JSONArray {
@@ -49,8 +55,9 @@ object AudioQcVadPendingStore {
     }
   }
 
-  private fun editSegments(context: Context, value: JSONArray) =
-    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString(KEY_SEGMENTS, value.toString())
+  private fun writeJson(context: Context, value: JSONArray) {
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString(KEY_SEGMENTS, value.toString()).apply()
+  }
 
   private fun bundleToJson(bundle: Bundle): JSONObject = JSONObject().apply {
     bundle.keySet().forEach { key -> put(key, bundle.get(key) ?: JSONObject.NULL) }

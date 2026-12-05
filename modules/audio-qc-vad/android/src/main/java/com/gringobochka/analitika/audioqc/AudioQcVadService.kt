@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -20,6 +21,8 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -332,7 +335,15 @@ class AudioQcVadService : Service(), VadStateMachineListener {
   companion object {
     private val restartGuard = AudioQcVadRestartGuard()
 
-    fun restartIfIdle(restart: () -> Unit): Boolean = restartGuard.restartIfIdle(restart)
+    suspend fun restartIfIdle(context: Context, restart: () -> Unit): Boolean {
+      val idleGeneration = restartGuard.idleGeneration() ?: return false
+      // Keep the queue recoverable even if JS has not ingested the pending recordings.
+      val saved = withContext(Dispatchers.IO) { AudioQcVadPendingStore.flush(context) }
+      if (!saved) return false
+      return withContext(Dispatchers.Main) {
+        restartGuard.restartIfIdle(idleGeneration, restart)
+      }
+    }
 
     const val ACTION_START = "com.gringobochka.analitika.audioqc.START"
     const val ACTION_STOP = "com.gringobochka.analitika.audioqc.STOP"

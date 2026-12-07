@@ -65,6 +65,7 @@ import {
   sanitizeOrderValue,
 } from '../../../shared/dashboard-calculations';
 import { isBreadSectionBreakProduct, managerProductName } from '../../../shared/product-display';
+import { mgOrderAmount } from '../../../shared/mg-order-amount';
 import { isTabletEntryOpenForDate, isTabletEntryOpenToday } from '../../../shared/entry-window';
 import { useMinuteClock } from '../hooks/useMinuteClock';
 import { InventorySubmission, ProductCategory, Session, Shop, StockTable, StockTableRow } from '../types/models';
@@ -517,6 +518,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
   const isMilkTable = activeBusinessCategory === 'Молоко';
   const usesMilkTones = (['Хлеб', 'Деликатесы', 'Сыр', 'Мороженое', 'Курица'] as BusinessCategory[]).includes(activeBusinessCategory);
   const usesEveningStockHeaders = activeBusinessCategory === 'Хлеб' || activeBusinessCategory === 'Деликатесы' || activeBusinessCategory === 'Сыр';
+  const showsMgOrderAmount = activeBusinessCategory === 'Деликатесы';
 
   const orderedRows = useMemo(
     () => sortStockTableRowsLikeImage(visibleRows),
@@ -1287,12 +1289,13 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
             <View style={styles.headerRow}>
               {table?.dates.map((date) => (
                 <View key={date} style={styles.dailyDateSlot}>
-                  <View style={styles.dailyHeaderGroup}>
+                  <View style={[styles.dailyHeaderGroup, showsMgOrderAmount && styles.dailyGroupWithOrderAmount]}>
                     <Text style={styles.dateWeekdayText}>{formatWeekday(date)}</Text>
                     <Text style={styles.dateDayText}>{formatDate(date)}</Text>
                     <View style={styles.dailySubHeaderRow}>
                       <Text style={[styles.dailySubHeaderText, usesEveningStockHeaders && styles.breadDailySubHeaderText]}>{usesEveningStockHeaders ? 'Остаток вечер' : 'Ост'}</Text>
                       <Text style={[styles.dailySubHeaderText, styles.dailyOrderSubHeaderText, usesEveningStockHeaders && styles.breadDailySubHeaderText, usesMilkTones && styles.dashboardHeaderOrder]}>{usesEveningStockHeaders ? 'Заказ на' : 'Зак'}</Text>
+                      {showsMgOrderAmount && <Text style={[styles.dailySubHeaderText, styles.breadDailySubHeaderText, usesMilkTones && styles.dashboardHeaderOrder]}>Заказ кг/шт</Text>}
                       <Text style={[styles.dailySubHeaderText, usesEveningStockHeaders && styles.breadDailySubHeaderText, usesMilkTones && styles.dashboardHeaderYellow]}>{usesEveningStockHeaders ? 'Продано' : 'Прод'}</Text>
                     </View>
                   </View>
@@ -1319,7 +1322,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                     const orderDate = dailyOrderDateForStockDate(date, activeBusinessCategory);
                     return (
                       <View key={`${row.productId}:${date}`} style={styles.dailyDateSlot}>
-                        <View style={styles.dailyValueGroup}>
+                        <View style={[styles.dailyValueGroup, showsMgOrderAmount && styles.dailyGroupWithOrderAmount]}>
                           <Pressable style={[styles.cell, styles.dailyValueCell]} onPress={() => openEditCell(row, date)}>
                             <Text style={styles.valueText}>{row.values[date] || '-'}</Text>
                           </Pressable>
@@ -1334,6 +1337,11 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                               placeholderTextColor="#6d7d72"
                             />
                           </View>
+                          {showsMgOrderAmount && (
+                            <View style={[styles.cell, styles.dailyValueCell, usesMilkTones && styles.dashboardValueOrder]}>
+                              <Text style={styles.valueText}>{mgOrderAmount(row.name, orderPacksForDate(row.productId, orderDate)) || '-'}</Text>
+                            </View>
+                          )}
                           <View style={[styles.cell, styles.dailyValueCell, usesMilkTones && styles.dashboardValueYellow]}>
                             <Text style={styles.valueText}>{soldForDate(row, date) || '-'}</Text>
                           </View>
@@ -2588,6 +2596,9 @@ const styles = StyleSheet.create({
   dailyValueGroup: {
     width: 154,
     flexDirection: 'row',
+  },
+  dailyGroupWithOrderAmount: {
+    width: 210,
   },
   dailyValueCell: {
     width: 56,

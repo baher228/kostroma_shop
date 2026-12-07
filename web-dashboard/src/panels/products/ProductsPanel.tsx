@@ -36,6 +36,7 @@ import { intOrZero, messageOf, normalizeText, numberOrZero } from '../../shared/
 import type { InventorySnapshotItem, Product, ProductCategory, ProductPayload, Session, Shop, StockTable } from '../../types';
 import type { BusinessCategory } from '../../types';
 import { isBreadSectionBreakProduct, managerProductName } from '../../../../shared/product-display';
+import { mgOrderAmount } from '../../../../shared/mg-order-amount';
 import { sortProductsLikeImage } from '../../productOrdering';
 
 type LoadedWeekRange = {
@@ -469,6 +470,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
   const isMilkTable = activeBusinessCategory === 'Молоко';
   const usesMilkTones = (['Хлеб', 'Деликатесы', 'Сыр', 'Мороженое', 'Курица'] as BusinessCategory[]).includes(activeBusinessCategory);
   const showsMarkdownColumns = !isInventory && activeBusinessCategory === 'Хлеб';
+  const showsMgOrderAmount = !isInventory && activeBusinessCategory === 'Деликатесы';
   // Уценка is entered for the previous day, so it sits after that evening's stock column.
   const markdownDateForStockDate = (date: string) => addDays(date, -1);
   const markdownFor = (productId: string, stockDate: string) => markdownValues[`${productId}:${markdownDateForStockDate(stockDate)}`] ?? '';
@@ -746,6 +748,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
             `${usesEveningStockHeaders ? 'Остаток вечер' : 'Остаток'} (${stockDateLabel})`,
             ...(showsMarkdownColumns ? [`Уценка (${eveningHeaderDate(markdownDateForStockDate(date))})`] : []),
             `${usesEveningStockHeaders ? 'Заказ на' : 'Заказ'} (${orderDateLabel})`,
+            ...(showsMgOrderAmount ? [`Заказ кг/шт (${orderDateLabel})`] : []),
             `Продано (${stockDateLabel})`,
             ...(isWeekStockDate(date) ? [`Остаток (${stockDateLabel})`] : []),
           ];
@@ -773,6 +776,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
               row.values[date] ?? '',
               ...(showsMarkdownColumns ? [markdownFor(row.productId, date)] : []),
               orderPacksForDate(row.productId, orderDate),
+              ...(showsMgOrderAmount ? [mgOrderAmount(row.name, orderPacksForDate(row.productId, orderDate))] : []),
               soldFor(row, date),
               ...(isWeekStockDate(date) ? [weekStockFor(row, date)] : []),
             ];
@@ -1055,6 +1059,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
                 <col className="dashboard-col-stock-width" />
                 {showsMarkdownColumns && <col className="dashboard-col-metric-width" />}
                 <col className="dashboard-col-order-width" />
+                {showsMgOrderAmount && <col className="dashboard-col-metric-width" />}
                 <col className="dashboard-col-metric-width" />
                 {isWeekStockDate(date) && <col className="dashboard-col-stock-width" />}
               </React.Fragment>
@@ -1079,6 +1084,12 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
                     {usesEveningStockHeaders ? 'Заказ на' : 'Заказ'}
                     <small>{eveningHeaderLines(usesEveningStockHeaders ? orderHeaderDateForStockDate(date, activeBusinessCategory) : dailyOrderDateForStockDate(date, activeBusinessCategory))}</small>
                   </th>
+                  {showsMgOrderAmount && (
+                    <th className={usesMilkTones ? 'dashboard-tone-order' : undefined}>
+                      Заказ кг/шт
+                      <small>{eveningHeaderLines(orderHeaderDateForStockDate(date, activeBusinessCategory))}</small>
+                    </th>
+                  )}
                   <th className={[usesMilkTones ? 'dashboard-tone-yellow' : '', isWeekEndDate(date) ? 'week-end-col' : ''].filter(Boolean).join(' ') || undefined}>
                     Продано
                     <small>{eveningHeaderLines(date)}</small>
@@ -1095,7 +1106,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
           </thead>
           <tbody>
             {rows.length === 0 ? (
-              <tr><td colSpan={loadedDates.length * (showsMarkdownColumns ? 4 : 3) + loadedDates.filter(isWeekStockDate).length + 1} className="manager-empty-row">Нет товаров в этой таблице</td></tr>
+              <tr><td colSpan={loadedDates.length * (3 + Number(showsMarkdownColumns) + Number(showsMgOrderAmount)) + loadedDates.filter(isWeekStockDate).length + 1} className="manager-empty-row">Нет товаров в этой таблице</td></tr>
             ) : rows.map((row, index) => (
               <tr
                 key={row.productId}
@@ -1145,6 +1156,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
                           }}
                         />
                       </td>
+                      {showsMgOrderAmount && <td className={usesMilkTones ? 'dashboard-value-order' : undefined}>{mgOrderAmount(row.name, orderPacksForDate(row.productId, orderDate)) || '-'}</td>}
                       <td className={[usesMilkTones ? 'dashboard-value-yellow' : '', isWeekEndDate(date) ? 'week-end-col' : ''].filter(Boolean).join(' ') || undefined}>{soldFor(row, date) || '-'}</td>
                       {isWeekStockDate(date) && <td className="week-stock-col">{weekStockFor(row, date) || '-'}</td>}
                     </React.Fragment>

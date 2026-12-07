@@ -72,6 +72,7 @@ export type StockProduct = {
   packType: string | null;
   unitsInPack: number | null;
   packWeightKg: number | null;
+  orderQuantum: number | null;
   shelfLifeDays: number | null;
   unitPriceRubVat: number | null;
   minStockUnits: number | null;
@@ -86,6 +87,7 @@ export type StockTableRow = {
   packType: string | null;
   unitsInPack: number | null;
   packWeightKg: number | null;
+  orderQuantum: number | null;
   shelfLifeDays: number | null;
   unitPriceRubVat: number | null;
   minStockUnits: number | null;

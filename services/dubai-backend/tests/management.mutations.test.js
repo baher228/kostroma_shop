@@ -59,6 +59,31 @@ test('shop and product management repositories write editable fields', async () 
   assert.match(calls.find((call) => call.sql.includes('UPDATE stock_products')).sql, /unit_price_rub_vat/);
 });
 
+test('renaming a product keeps its saved quantum', async () => {
+  const opsDbPath = require.resolve('../dist/db/opsDb');
+  require.cache[opsDbPath] = {
+    id: opsDbPath,
+    filename: opsDbPath,
+    loaded: true,
+    exports: {
+      opsDb: {
+        query: async (sql, params) => {
+          assert.match(sql, /SET name = \$1\s+WHERE id = \$2/);
+          assert.match(sql, /RETURNING[^;]*order_quantum/);
+          assert.deepEqual(params, ['Новое название', 'prod_1']);
+          return { rows: [{ id: 'prod_1', name: params[0], order_quantum: '2.500' }] };
+        },
+      },
+    },
+  };
+  delete require.cache[require.resolve('../dist/repositories/stockRepository')];
+  const { updateProduct } = require('../dist/repositories/stockRepository');
+
+  const updated = await updateProduct('prod_1', { name: 'Новое название' });
+  assert.equal(updated.name, 'Новое название');
+  assert.equal(updated.orderQuantum, 2.5);
+});
+
 test('seller order status update returns resolved order details', async () => {
   const opsDbPath = require.resolve('../dist/db/opsDb');
   let callCount = 0;

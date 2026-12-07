@@ -38,18 +38,35 @@ export const sanitizeStock = (value: string): string => {
   return String(Math.min(50, Math.max(0, parsed)));
 };
 
-export const productToForm = (product?: Product): ProductPayload => ({
+export type ProductForm = Omit<ProductPayload, 'orderQuantum'> & { orderQuantum: string };
+
+export const productToForm = (product?: Product): ProductForm => ({
   name: product?.name ?? '',
   businessCategory: product?.businessCategory ?? DEFAULT_BUSINESS_CATEGORY,
   category: product?.category ?? PRODUCT_CATEGORIES[0],
   packType: product?.packType ?? '',
   unitsInPack: product?.unitsInPack ?? 1,
   packWeightKg: product?.packWeightKg ?? 1,
+  orderQuantum: product?.orderQuantum == null ? '' : String(product.orderQuantum).replace('.', ','),
   shelfLifeDays: product?.shelfLifeDays ?? 1,
   unitPriceRubVat: product?.unitPriceRubVat ?? 0,
   minStockUnits: product?.minStockUnits ?? 0,
   maxStockUnits: product?.maxStockUnits ?? 0,
 });
+
+export const productFormPayload = ({ orderQuantum, ...form }: ProductForm): ProductPayload => {
+  const payload = { ...form, name: form.name.trim(), packType: form.packType.trim() };
+  if (form.businessCategory !== 'Деликатесы') return payload;
+
+  const raw = orderQuantum.trim();
+  if (!raw) return { ...payload, orderQuantum: null };
+
+  const value = Number(raw.replace(',', '.'));
+  if (!/^(?:\d+(?:[.,]\d{1,3})?|[.,]\d{1,3})$/.test(raw) || value < 0.001 || value > 99999) {
+    throw new Error('Введите квант от 0,001 до 99 999 с точностью до трёх знаков после запятой.');
+  }
+  return { ...payload, orderQuantum: value };
+};
 
 const hasNumber = (value: number | null | undefined): value is number =>
   value !== null && value !== undefined && Number.isFinite(Number(value));

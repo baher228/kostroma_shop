@@ -1339,7 +1339,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                           </View>
                           {showsMgOrderAmount && (
                             <View style={[styles.cell, styles.dailyValueCell, usesMilkTones && styles.dashboardValueOrder]}>
-                              <Text style={styles.valueText}>{mgOrderAmount(row.name, orderPacksForDate(row.productId, orderDate)) || '-'}</Text>
+                              <Text style={styles.valueText}>{mgOrderAmount(row.orderQuantum, orderPacksForDate(row.productId, orderDate)) || '-'}</Text>
                             </View>
                           )}
                           <View style={[styles.cell, styles.dailyValueCell, usesMilkTones && styles.dashboardValueYellow]}>

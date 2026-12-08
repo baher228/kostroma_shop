@@ -276,6 +276,7 @@ export type Product = {
   packType: string | null;
   unitsInPack: number | null;
   packWeightKg: number | null;
+  orderQuantum: number | null;
   shelfLifeDays: number | null;
   unitPriceRubVat: number | null;
   minStockUnits: number | null;
@@ -510,6 +511,7 @@ export type ProductPayload = {
   packType: string;
   unitsInPack: number;
   packWeightKg: number;
+  orderQuantum?: number | null;
   shelfLifeDays: number;
   unitPriceRubVat: number;
   minStockUnits: number;

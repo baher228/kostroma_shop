@@ -26,8 +26,10 @@ import {
   isManualOrderKey,
   isManualStockKey,
   orderUnitsFromPacks,
+  productFormPayload,
   productReferenceLabel,
   productToForm,
+  type ProductForm,
   sanitizeOrderValue,
   sanitizeStock,
 } from '../../domain/inventory/dashboard';
@@ -36,6 +38,7 @@ import { intOrZero, messageOf, normalizeText, numberOrZero } from '../../shared/
 import type { InventorySnapshotItem, Product, ProductCategory, ProductPayload, Session, Shop, StockTable } from '../../types';
 import type { BusinessCategory } from '../../types';
 import { isBreadSectionBreakProduct, managerProductName } from '../../../../shared/product-display';
+import { mgOrderAmount } from '../../../../shared/mg-order-amount';
 import { sortProductsLikeImage } from '../../productOrdering';
 
 type LoadedWeekRange = {
@@ -261,6 +264,13 @@ const formatInventoryTime = (iso: string | undefined): string => {
 const priceToDraft = (price: number | null | undefined) =>
   price === null || price === undefined ? '' : String(price).replace('.', ',');
 
+const OrderQuantumInput = ({ value, onChange }: { value: string; onChange: (value: string) => void }) => (
+  <label className="product-edit-field">
+    <span>Квант (кг или шт. на единицу заказа)</span>
+    <input inputMode="decimal" value={value} onChange={(event) => onChange(event.target.value)} />
+  </label>
+);
+
 const InventoryPriceInput = ({ value, label, onCommit }: { value: number | null | undefined; label: string; onCommit: (raw: string) => void }) => {
   const [draft, setDraft] = useState(priceToDraft(value));
   useEffect(() => setDraft(priceToDraft(value)), [value]);
@@ -305,7 +315,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
   const [loadedKey, setLoadedKey] = useState('');
   const [orderValues, setOrderValues] = useState<Record<string, string>>({});
   const [markdownValues, setMarkdownValues] = useState<Record<string, string>>({});
-  const [form, setForm] = useState<ProductPayload>(productToForm());
+  const [form, setForm] = useState<ProductForm>(productToForm);
   const [subcategories, setSubcategories] = useState<Record<BusinessCategory, string[]>>({
     Хлеб: [],
     Молоко: [...PRODUCT_CATEGORIES],
@@ -317,7 +327,8 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
   const [newSubcategoryName, setNewSubcategoryName] = useState('');
   const [isAddProductOpen, setIsAddProductOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
-  const [editForm, setEditForm] = useState<ProductPayload>(productToForm());
+  const [editForm, setEditForm] = useState<ProductForm>(productToForm);
+  const [productSaveError, setProductSaveError] = useState('');
   const [savingProduct, setSavingProduct] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -469,6 +480,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
   const isMilkTable = activeBusinessCategory === 'Молоко';
   const usesMilkTones = (['Хлеб', 'Деликатесы', 'Сыр', 'Мороженое', 'Курица'] as BusinessCategory[]).includes(activeBusinessCategory);
   const showsMarkdownColumns = !isInventory && activeBusinessCategory === 'Хлеб';
+  const showsMgOrderAmount = !isInventory && activeBusinessCategory === 'Деликатесы';
   // Уценка is entered for the previous day, so it sits after that evening's stock column.
   const markdownDateForStockDate = (date: string) => addDays(date, -1);
   const markdownFor = (productId: string, stockDate: string) => markdownValues[`${productId}:${markdownDateForStockDate(stockDate)}`] ?? '';
@@ -625,23 +637,24 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
 
   const createProduct = async (event: React.FormEvent) => {
     event.preventDefault();
+    setProductSaveError('');
     try {
-      await api.stock.createProduct(session.token, {
+      const payload = productFormPayload({
         ...form,
         businessCategory: activeBusinessCategory,
         category: form.category || activeSubcategories[0] || DEFAULT_PRODUCT_CATEGORY,
-        name: form.name.trim(),
-        packType: form.packType.trim(),
       });
+      await api.stock.createProduct(session.token, payload);
       setForm({ ...productToForm(), businessCategory: activeBusinessCategory, category: activeSubcategories[0] || DEFAULT_PRODUCT_CATEGORY });
       setIsAddProductOpen(false);
       await load(selectedShopId, windowStart, true);
     } catch (err) {
-      setError(messageOf(err));
+      setProductSaveError(messageOf(err));
     }
   };
 
   const openEditProduct = (product: Product) => {
+    setProductSaveError('');
     setEditingProduct(product);
     setEditForm(productToForm(product));
   };
@@ -649,24 +662,25 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
   const saveProduct = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!editingProduct) return;
-    const original = productToForm(editingProduct);
-    const next: ProductPayload = { ...editForm, name: editForm.name.trim(), packType: editForm.packType.trim() };
-    const changes = Object.fromEntries(
-      (Object.keys(next) as (keyof ProductPayload)[])
-        .filter((key) => next[key] !== original[key])
-        .map((key) => [key, next[key]]),
-    ) as Partial<ProductPayload>;
-    if (Object.keys(changes).length === 0) {
-      setEditingProduct(null);
-      return;
-    }
-    setSavingProduct(true);
+    setProductSaveError('');
     try {
+      const original = { ...productToForm(editingProduct), orderQuantum: editingProduct.orderQuantum ?? null };
+      const next = productFormPayload(editForm);
+      const changes = Object.fromEntries(
+        (Object.keys(next) as (keyof ProductPayload)[])
+          .filter((key) => next[key] !== original[key])
+          .map((key) => [key, next[key]]),
+      ) as Partial<ProductPayload>;
+      if (Object.keys(changes).length === 0) {
+        setEditingProduct(null);
+        return;
+      }
+      setSavingProduct(true);
       await api.stock.updateProduct(session.token, editingProduct.productId, changes);
       setEditingProduct(null);
       await load(selectedShopId, windowStart, true);
     } catch (err) {
-      setError(messageOf(err));
+      setProductSaveError(messageOf(err));
     } finally {
       setSavingProduct(false);
     }
@@ -746,6 +760,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
             `${usesEveningStockHeaders ? 'Остаток вечер' : 'Остаток'} (${stockDateLabel})`,
             ...(showsMarkdownColumns ? [`Уценка (${eveningHeaderDate(markdownDateForStockDate(date))})`] : []),
             `${usesEveningStockHeaders ? 'Заказ на' : 'Заказ'} (${orderDateLabel})`,
+            ...(showsMgOrderAmount ? [`Заказ кг/шт (${orderDateLabel})`] : []),
             `Продано (${stockDateLabel})`,
             ...(isWeekStockDate(date) ? [`Остаток (${stockDateLabel})`] : []),
           ];
@@ -773,6 +788,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
               row.values[date] ?? '',
               ...(showsMarkdownColumns ? [markdownFor(row.productId, date)] : []),
               orderPacksForDate(row.productId, orderDate),
+              ...(showsMgOrderAmount ? [mgOrderAmount(row.orderQuantum, orderPacksForDate(row.productId, orderDate))] : []),
               soldFor(row, date),
               ...(isWeekStockDate(date) ? [weekStockFor(row, date)] : []),
             ];
@@ -1055,6 +1071,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
                 <col className="dashboard-col-stock-width" />
                 {showsMarkdownColumns && <col className="dashboard-col-metric-width" />}
                 <col className="dashboard-col-order-width" />
+                {showsMgOrderAmount && <col className="dashboard-col-metric-width" />}
                 <col className="dashboard-col-metric-width" />
                 {isWeekStockDate(date) && <col className="dashboard-col-stock-width" />}
               </React.Fragment>
@@ -1079,6 +1096,12 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
                     {usesEveningStockHeaders ? 'Заказ на' : 'Заказ'}
                     <small>{eveningHeaderLines(usesEveningStockHeaders ? orderHeaderDateForStockDate(date, activeBusinessCategory) : dailyOrderDateForStockDate(date, activeBusinessCategory))}</small>
                   </th>
+                  {showsMgOrderAmount && (
+                    <th className={usesMilkTones ? 'dashboard-tone-order' : undefined}>
+                      Заказ кг/шт
+                      <small>{eveningHeaderLines(orderHeaderDateForStockDate(date, activeBusinessCategory))}</small>
+                    </th>
+                  )}
                   <th className={[usesMilkTones ? 'dashboard-tone-yellow' : '', isWeekEndDate(date) ? 'week-end-col' : ''].filter(Boolean).join(' ') || undefined}>
                     Продано
                     <small>{eveningHeaderLines(date)}</small>
@@ -1095,7 +1118,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
           </thead>
           <tbody>
             {rows.length === 0 ? (
-              <tr><td colSpan={loadedDates.length * (showsMarkdownColumns ? 4 : 3) + loadedDates.filter(isWeekStockDate).length + 1} className="manager-empty-row">Нет товаров в этой таблице</td></tr>
+              <tr><td colSpan={loadedDates.length * (3 + Number(showsMarkdownColumns) + Number(showsMgOrderAmount)) + loadedDates.filter(isWeekStockDate).length + 1} className="manager-empty-row">Нет товаров в этой таблице</td></tr>
             ) : rows.map((row, index) => (
               <tr
                 key={row.productId}
@@ -1145,6 +1168,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
                           }}
                         />
                       </td>
+                      {showsMgOrderAmount && <td className="dashboard-value-order">{mgOrderAmount(row.orderQuantum, orderPacksForDate(row.productId, orderDate)) || '-'}</td>}
                       <td className={[usesMilkTones ? 'dashboard-value-yellow' : '', isWeekEndDate(date) ? 'week-end-col' : ''].filter(Boolean).join(' ') || undefined}>{soldFor(row, date) || '-'}</td>
                       {isWeekStockDate(date) && <td className="week-stock-col">{weekStockFor(row, date) || '-'}</td>}
                     </React.Fragment>
@@ -1193,7 +1217,10 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
               <button className="secondary" onClick={() => shiftWeek(1)} disabled={loadingMore}>Прогрузить дальше</button>
             </>
           )}
-          <button onClick={() => setIsAddProductOpen(true)}>Добавить товар</button>
+          <button onClick={() => {
+            setProductSaveError('');
+            setIsAddProductOpen(true);
+          }}>Добавить товар</button>
           <button className="secondary" onClick={exportDashboard}>Экспорт в Excel</button>
         </div>
       </div>
@@ -1217,6 +1244,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
       {isAddProductOpen && (
         <Modal title="Добавить товар" onClose={() => setIsAddProductOpen(false)}>
           <form className="modal-form product-modal-form" onSubmit={createProduct}>
+            <Feedback error={productSaveError} />
             <input placeholder="Название товара" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
             <select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value as ProductCategory })}>
               {activeSubcategories.map((category) => <option key={category} value={category}>{categoryDisplayName(category, activeSubcategories)}</option>)}
@@ -1235,6 +1263,9 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
             <input placeholder="Тип упаковки" value={form.packType} onChange={(event) => setForm({ ...form, packType: event.target.value })} />
             <NumberInput label="Штук в упаковке" value={form.unitsInPack} onChange={(value) => setForm({ ...form, unitsInPack: intOrZero(value) })} />
             <NumberInput label="Вес упаковки, кг" value={form.packWeightKg} onChange={(value) => setForm({ ...form, packWeightKg: numberOrZero(value) })} />
+            {activeBusinessCategory === 'Деликатесы' && (
+              <OrderQuantumInput value={form.orderQuantum} onChange={(orderQuantum) => setForm({ ...form, orderQuantum })} />
+            )}
             <NumberInput label="Срок годности, дней" value={form.shelfLifeDays} onChange={(value) => setForm({ ...form, shelfLifeDays: intOrZero(value) })} />
             <NumberInput label="Цена с НДС, руб" value={form.unitPriceRubVat} onChange={(value) => setForm({ ...form, unitPriceRubVat: numberOrZero(value) })} />
             <NumberInput label="Минимальный остаток" value={form.minStockUnits} onChange={(value) => setForm({ ...form, minStockUnits: intOrZero(value) })} />
@@ -1250,6 +1281,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
       {editingProduct && (
         <Modal title="Изменить товар" onClose={() => setEditingProduct(null)}>
           <form className="modal-form product-modal-form" onSubmit={saveProduct}>
+            <Feedback error={productSaveError} />
             <label className="product-edit-field"><span>Название</span><input placeholder="Название товара" value={editForm.name} onChange={(event) => setEditForm({ ...editForm, name: event.target.value })} /></label>
             <label className="product-edit-field"><span>Подкатегория</span><select value={editForm.category} onChange={(event) => setEditForm({ ...editForm, category: event.target.value as ProductCategory })}>
               {(activeSubcategories.includes(editForm.category) ? activeSubcategories : [editForm.category, ...activeSubcategories])
@@ -1258,6 +1290,9 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
             <label className="product-edit-field"><span>Тип упаковки</span><input placeholder="Тип упаковки" value={editForm.packType} onChange={(event) => setEditForm({ ...editForm, packType: event.target.value })} /></label>
             <label className="product-edit-field"><span>Штук в упаковке</span><NumberInput label="Штук в упаковке" value={editForm.unitsInPack} onChange={(value) => setEditForm({ ...editForm, unitsInPack: intOrZero(value) })} /></label>
             <label className="product-edit-field"><span>Вес упаковки, кг</span><NumberInput label="Вес упаковки, кг" value={editForm.packWeightKg} onChange={(value) => setEditForm({ ...editForm, packWeightKg: numberOrZero(value) })} /></label>
+            {editForm.businessCategory === 'Деликатесы' && (
+              <OrderQuantumInput value={editForm.orderQuantum} onChange={(orderQuantum) => setEditForm({ ...editForm, orderQuantum })} />
+            )}
             <label className="product-edit-field"><span>Срок годности, дней</span><NumberInput label="Срок годности, дней" value={editForm.shelfLifeDays} onChange={(value) => setEditForm({ ...editForm, shelfLifeDays: intOrZero(value) })} /></label>
             <label className="product-edit-field"><span>Цена с НДС, руб</span><NumberInput label="Цена с НДС, руб" value={editForm.unitPriceRubVat} onChange={(value) => setEditForm({ ...editForm, unitPriceRubVat: numberOrZero(value) })} /></label>
             <label className="product-edit-field"><span>Минимальный остаток</span><NumberInput label="Минимальный остаток" value={editForm.minStockUnits} onChange={(value) => setEditForm({ ...editForm, minStockUnits: intOrZero(value) })} /></label>

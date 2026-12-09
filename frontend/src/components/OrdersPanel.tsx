@@ -137,7 +137,7 @@ const suggestDelicaciesPacks = (
   const deliveredOrder = orders.find((order) => order.productId === row.productId && order.orderDate === stockDate);
   const previousDate = parseDateKey(stockDate);
   previousDate.setDate(previousDate.getDate() - 1);
-  const previousStock = deliveredOrder?.stockOnHand ?? parseStock(row.values[toDateKey(previousDate)]);
+  const previousStock = parseStock(row.values[toDateKey(previousDate)]) ?? deliveredOrder?.stockOnHand ?? null;
   if (previousStock === null) {
     return 0;
   }
@@ -153,15 +153,17 @@ type OrdersPanelProps = {
 export const OrdersPanel = ({ session }: OrdersPanelProps) => {
   const canManage = session.user.role === 'manager';
   const now = useMinuteClock();
-  const entryLocked = !canManage && !isTabletEntryOpenToday(now);
   const [loading, setLoading] = useState(true);
   const [savingByProduct, setSavingByProduct] = useState<Record<string, boolean>>({});
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [submittedByProduct, setSubmittedByProduct] = useState<Record<string, boolean>>({});
   const [error, setError] = useState('');
   const [orders, setOrders] = useState<SellerOrder[]>([]);
-  const [table, setTable] = useState<StockTable | null>(null);
+  const [loadedTable, setLoadedTable] = useState<StockTable | null>(null);
   const [activeBusinessCategory, setActiveBusinessCategory] = useState<BusinessCategory>(DEFAULT_BUSINESS_CATEGORY);
+  const table = loadedTable?.businessCategory === activeBusinessCategory ? loadedTable : null;
+  const entryLocked = !canManage && !isTabletEntryOpenToday(activeBusinessCategory, now);
+  const submitDisabled = submittingOrder || entryLocked || !table;
   const [packsByProduct, setPacksByProduct] = useState<Record<string, string>>({});
   const [originalPacksByProduct, setOriginalPacksByProduct] = useState<Record<string, string>>({});
   const [metaUnitsByProduct, setMetaUnitsByProduct] = useState<Record<string, string>>({});
@@ -195,7 +197,7 @@ export const OrdersPanel = ({ session }: OrdersPanelProps) => {
         ? []
         : await stockApi.listShopOrderValues(session.token, shopId, orderDate, orderDate, activeBusinessCategory);
       setOrders(nextOrders);
-      setTable(nextTable);
+      setLoadedTable(nextTable);
       setMetaUnitsByProduct(
         Object.fromEntries(nextTable.rows.map((row) => [row.productId, row.unitsInPack !== null ? String(row.unitsInPack) : ''])),
       );
@@ -272,7 +274,7 @@ export const OrdersPanel = ({ session }: OrdersPanelProps) => {
   };
 
   const submitWorkerOrder = async () => {
-    if (!isTabletEntryOpenToday()) {
+    if (!isTabletEntryOpenToday(activeBusinessCategory)) {
       Alert.alert('Ещё рано', 'Заказ можно вносить с 18:00.');
       return;
     }
@@ -398,9 +400,9 @@ export const OrdersPanel = ({ session }: OrdersPanelProps) => {
           </ScrollView>
           <View style={styles.submitBar}>
             <Pressable
-              style={[styles.submitAllButton, (submittingOrder || entryLocked) && styles.saveButtonDisabled]}
+              style={[styles.submitAllButton, submitDisabled && styles.saveButtonDisabled]}
               onPress={() => void submitWorkerOrder()}
-              disabled={submittingOrder || entryLocked}
+              disabled={submitDisabled}
             >
               <Text style={styles.submitAllButtonText}>{submittingOrder ? 'Отправляем...' : 'Отправить заказ'}</Text>
             </Pressable>

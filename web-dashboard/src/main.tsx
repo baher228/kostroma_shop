@@ -6,6 +6,7 @@ import { AudioQcPanel } from './panels/audioQc/AudioQcPanel';
 import { AttendancePanel } from './panels/attendance/AttendancePanel';
 import { AppDownloadPanel } from './panels/app/AppDownloadPanel';
 import { DeliveriesPanel } from './panels/deliveries/DeliveriesPanel';
+import { AutoOrdersPanel } from './panels/orders/AutoOrdersPanel';
 import { OrdersPanel } from './panels/orders/OrdersPanel';
 import { ProductsPanel } from './panels/products/ProductsPanel';
 import { PromotionsPanel } from './panels/promotions/PromotionsPanel';
@@ -15,7 +16,7 @@ import { UsersPanel } from './panels/users/UsersPanel';
 import './styles.css';
 import { Session } from './types';
 
-type Section = 'attendance' | 'audioQc' | 'users' | 'tasks' | 'shops' | 'products' | 'inventory' | 'markdown' | 'orders' | 'deliveries' | 'promotions' | 'app';
+type Section = 'attendance' | 'audioQc' | 'users' | 'tasks' | 'shops' | 'products' | 'inventory' | 'markdown' | 'orders' | 'autoOrders' | 'deliveries' | 'promotions' | 'app';
 
 const STORAGE_KEY = 'analitika_dashboard_session_v1';
 
@@ -80,6 +81,7 @@ const Dashboard = ({ session, onLogout }: { session: Session; onLogout: () => vo
     { key: 'inventory', label: 'Инвентаризация' },
     { key: 'markdown', label: 'Уценка' },
     { key: 'orders', label: 'Заказ' },
+    { key: 'autoOrders', label: 'Автозаказ' },
     { key: 'deliveries', label: 'Приёмка' },
     { key: 'promotions', label: 'Акции' },
     { key: 'app', label: 'Приложение' },
@@ -115,6 +117,7 @@ const Dashboard = ({ session, onLogout }: { session: Session; onLogout: () => vo
         {section === 'products' && <ProductsPanel session={session} />}
         {section === 'inventory' && <ProductsPanel session={session} mode="inventory" />}
         {section === 'markdown' && <ProductsPanel session={session} mode="markdown" />}
+        {section === 'autoOrders' && <AutoOrdersPanel session={session} />}
         {section === 'orders' && <OrdersPanel session={session} />}
         {section === 'deliveries' && <DeliveriesPanel session={session} />}
         {section === 'promotions' && <PromotionsPanel session={session} />}

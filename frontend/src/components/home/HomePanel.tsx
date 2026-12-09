@@ -13,10 +13,6 @@ type HomePanelProps = {
   groups: HomeSectionGroup[];
   fontScale: number;
   refreshKey: number;
-  updateAvailable: boolean;
-  updateReady: boolean;
-  checkingUpdate: boolean;
-  onApplyUpdate: () => void;
   onOpenSection: (key: HomeSectionKey) => void;
   onSearchProducts: (query: string) => void;
 };
@@ -26,10 +22,6 @@ export const HomePanel = ({
   groups,
   fontScale,
   refreshKey,
-  updateAvailable,
-  updateReady,
-  checkingUpdate,
-  onApplyUpdate,
   onOpenSection,
   onSearchProducts,
 }: HomePanelProps) => {
@@ -111,22 +103,6 @@ export const HomePanel = ({
           </View>
         )}
 
-        {updateAvailable && (
-          <View style={styles.banner}>
-            <View style={styles.bannerText}>
-              <Text style={[styles.bannerTitle, { fontSize: fs(17) }]}>Доступно обновление</Text>
-              <Text style={[styles.bannerSubtitle, { fontSize: fs(16) }]}>
-                {updateReady ? 'Новая версия приложения готова' : 'Скачайте новую версию приложения'}
-              </Text>
-            </View>
-            <Pressable accessibilityRole="button" style={styles.bannerButton} onPress={onApplyUpdate} disabled={checkingUpdate}>
-              <Text style={[styles.bannerButtonText, { fontSize: fs(17) }]}>
-                {checkingUpdate ? 'Проверка...' : updateReady ? 'Перезапустить' : 'Обновить'}
-              </Text>
-            </Pressable>
-          </View>
-        )}
-
         {!normalizedSearch && session.user.role === 'store_tablet' && (
           <RecurringTasksPanel
             tasks={tasks}
@@ -179,20 +155,6 @@ const styles = StyleSheet.create({
     minHeight: 54,
   },
   searchInput: { flex: 1, color: t.text, paddingVertical: 12 },
-  banner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: t.bannerBg,
-    borderRadius: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-  },
-  bannerText: { flex: 1 },
-  bannerTitle: { color: t.bannerText, fontWeight: '800' },
-  bannerSubtitle: { color: t.bannerText, marginTop: 2 },
-  bannerButton: { backgroundColor: t.bannerButton, borderRadius: 10, paddingHorizontal: 16, paddingVertical: 11 },
-  bannerButtonText: { color: '#ffffff', fontWeight: '800' },
   group: { gap: 10 },
   groupTitle: { color: t.muted, fontWeight: '700', letterSpacing: 0.6 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },

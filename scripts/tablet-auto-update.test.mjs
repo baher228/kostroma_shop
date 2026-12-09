@@ -4,6 +4,7 @@ import { createAutoAppUpdate, IDLE_BEFORE_RELOAD_MS } from '../frontend/src/hook
 
 const setup = (overrides = {}) => {
   const calls = [];
+  const phases = [];
   const state = { now: 0, foreground: true, canReload: true, pending: false, busy: false };
   const actions = {
     now: () => state.now,
@@ -13,10 +14,11 @@ const setup = (overrides = {}) => {
     check: async () => { calls.push('check'); return { isAvailable: true }; },
     download: async () => { calls.push('download'); return { isNew: true }; },
     reload: async () => { calls.push('reload'); },
+    onPhase: (phase) => { phases.push(phase); },
     onError: (step) => { calls.push(step + ' error'); },
     ...overrides,
   };
-  return { updater: createAutoAppUpdate(actions), calls, state, actions };
+  return { updater: createAutoAppUpdate(actions), calls, phases, state, actions };
 };
 
 test('an update predownloaded by Expo can apply offline without another check', async () => {
@@ -107,9 +109,12 @@ test('a restart deferred by Android stays ready for the next idle check', async 
   } });
   state.pending = true;
   state.now = IDLE_BEFORE_RELOAD_MS;
-  assert.equal(await updater.applyManually(), false);
+  await updater.check(false);
+  assert.equal(attempts, 1);
   recording = false;
   await updater.applyIfIdle();
+  assert.equal(attempts, 1);
+  state.now += 60_000;
   await updater.applyIfIdle();
   assert.equal(attempts, 2);
   assert.deepEqual(calls, []);
@@ -130,12 +135,13 @@ test('a manual restart bypasses the idle timer but still respects open work and 
   const { updater, state, calls } = setup();
   state.pending = true;
   state.canReload = false;
-  assert.equal(await updater.applyManually(), false);
+  await updater.check(false);
   state.canReload = true;
   state.foreground = false;
-  assert.equal(await updater.applyManually(), false);
+  await updater.check(false);
+  assert.deepEqual(calls, []);
   state.foreground = true;
-  assert.equal(await updater.applyManually(), true);
+  await updater.check(false);
   assert.deepEqual(calls, ['reload']);
 });
 
@@ -149,24 +155,69 @@ test('manual and automatic paths share a single restart attempt', async () => {
   state.pending = true;
   state.now = IDLE_BEFORE_RELOAD_MS;
   const inFlight = updater.applyIfIdle();
-  assert.equal(await updater.applyManually(), false);
-  assert.equal(await updater.prepareUpdate(), 'busy');
+  await updater.check(false);
   finishReload();
   await inFlight;
   assert.equal(reloads, 1);
 });
 
-test('a manual download shares the automatic check lock and can restart from the downloaded bundle', async () => {
+test('a manual download reports progress stages and applies without a second tap', async () => {
   let finishDownload;
-  const { updater, calls } = setup({ download: () =>
+  const { updater, state, calls, phases } = setup({ download: () =>
     new Promise((resolve) => { finishDownload = resolve; }),
   });
-  const manualCheck = updater.prepareUpdate();
+  const manualCheck = updater.check(false);
+  assert.deepEqual(phases, ['checking']);
   await Promise.resolve();
+  assert.deepEqual(phases, ['checking', 'downloading']);
   await updater.check();
-  assert.equal(await updater.applyManually(), false);
+  await updater.check(false);
+  assert.deepEqual(calls, ['check']);
   finishDownload({ isNew: true });
-  assert.equal(await manualCheck, 'ready');
-  assert.equal(await updater.applyManually(), true);
+  await manualCheck;
+  assert.deepEqual(phases, ['checking', 'downloading', 'ready']);
+  assert.deepEqual(calls, ['check']);
+  state.now = IDLE_BEFORE_RELOAD_MS;
+  await updater.applyIfIdle();
   assert.deepEqual(calls, ['check', 'reload']);
+  assert.deepEqual(phases, ['checking', 'downloading', 'ready', 'applying']);
+});
+
+test('download failure becomes visible and retry can download and apply', async () => {
+  const { updater, state, calls, phases, actions } = setup();
+  const successfulDownload = actions.download;
+  actions.download = async () => { throw new Error('network error'); };
+  await updater.check();
+  assert.deepEqual(phases, ['checking', 'downloading', 'download-error']);
+  assert.deepEqual(calls, ['check', 'download error']);
+
+  actions.download = successfulDownload;
+  state.now = IDLE_BEFORE_RELOAD_MS;
+  await updater.check();
+  assert.deepEqual(phases.slice(3), ['checking', 'downloading', 'ready', 'applying']);
+  assert.deepEqual(calls.slice(2), ['check', 'download', 'reload']);
+});
+
+test('check failure becomes visible and reaching the server clears it', async () => {
+  const { updater, calls, phases, actions } = setup({
+    check: async () => { throw new Error('offline'); },
+  });
+  await updater.check();
+  actions.check = async () => ({ isAvailable: false });
+  await updater.check(false);
+  assert.deepEqual(calls, ['check error']);
+  assert.deepEqual(phases, ['checking', 'check-error', 'checking', 'current']);
+});
+
+test('leaving the app during a check clears checking and waits for the foreground', async () => {
+  let finishCheck;
+  const { updater, state, calls, phases } = setup({
+    check: () => new Promise((resolve) => { finishCheck = resolve; }),
+  });
+  const inFlight = updater.check();
+  state.foreground = false;
+  finishCheck({ isAvailable: true });
+  await inFlight;
+  assert.deepEqual(calls, []);
+  assert.deepEqual(phases, ['checking', 'idle']);
 });

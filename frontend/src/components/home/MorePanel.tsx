@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useAppUpdate } from '../../hooks/useAppUpdate';
 import { useBlockAutoAppUpdate } from '../../hooks/useAutoAppUpdate';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Session } from '../../types/models';
@@ -12,11 +13,6 @@ type MorePanelProps = {
   groups: HomeSectionGroup[];
   fontScale: number;
   fontSize: HomeFontSize;
-  versionDetail: string | null;
-  updateAvailable: boolean;
-  updateReady: boolean;
-  checkingUpdate: boolean;
-  onCheckUpdate: () => void;
   onChangeFontSize: (size: HomeFontSize) => void;
   onChangeSectionOrder: (order: string[]) => void;
   onOpenSupport: () => void;
@@ -31,11 +27,6 @@ export const MorePanel = ({
   groups,
   fontScale,
   fontSize,
-  versionDetail,
-  updateAvailable,
-  updateReady,
-  checkingUpdate,
-  onCheckUpdate,
   onChangeFontSize,
   onChangeSectionOrder,
   onOpenSupport,
@@ -43,6 +34,7 @@ export const MorePanel = ({
 }: MorePanelProps) => {
   const [orderOpen, setOrderOpen] = useState(false);
   const [fontOpen, setFontOpen] = useState(false);
+  const { canCheck, busy, checkForAppUpdate, versionDetail, isCurrent, updateReady } = useAppUpdate();
   useBlockAutoAppUpdate(orderOpen || fontOpen);
   const fs = (size: number) => Math.round(size * fontScale);
   const { user } = session;
@@ -51,7 +43,6 @@ export const MorePanel = ({
     user.shopName,
     user.role === 'store_tablet' ? 'планшет магазина' : null,
   ].filter(Boolean).join(' · ');
-  const versionStatus = updateAvailable ? 'доступно обновление' : 'актуальная';
 
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
@@ -68,22 +59,26 @@ export const MorePanel = ({
       </View>
 
       <View style={styles.cardBlock}>
-        <View style={styles.row}>
-          <View style={styles.flex}>
-            <Text style={[styles.rowLabel, { fontSize: fs(18) }]}>Версия приложения</Text>
-            <Text style={[styles.muted, { fontSize: fs(15) }]}>
-              {versionDetail ? `${versionDetail} · ${versionStatus}` : versionStatus}
-            </Text>
+        {canCheck && (
+          <View style={styles.row}>
+            <View style={styles.flex}>
+              <Text style={[styles.rowLabel, { fontSize: fs(18) }]}>Версия приложения</Text>
+              <Text accessibilityLiveRegion="polite" style={[styles.muted, { fontSize: fs(15) }]}>
+                {isCurrent ? `${versionDetail} · установлена последняя версия` : versionDetail}
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              style={[styles.outlineButton, busy && styles.disabled]}
+              disabled={busy}
+              onPress={checkForAppUpdate}
+            >
+              <Text style={[styles.outlineButtonText, { fontSize: fs(17) }]}>
+                {updateReady ? 'Применить сейчас' : 'Проверить'}
+              </Text>
+            </Pressable>
           </View>
-          <Pressable
-            accessibilityRole="button"
-            style={[styles.outlineButton, checkingUpdate && styles.disabled]}
-            disabled={checkingUpdate}
-            onPress={onCheckUpdate}
-          >
-            <Text style={[styles.outlineButtonText, { fontSize: fs(17) }]}>{checkingUpdate ? 'Проверка...' : updateReady ? 'Перезапустить' : 'Проверить'}</Text>
-          </Pressable>
-        </View>
+        )}
         <TabletApkDownloadLink fontSize={fs(18)} style={styles.downloadRow} />
         <Pressable style={[styles.row, styles.rowDivider]} onPress={() => setOrderOpen(true)}>
           <Text style={[styles.rowLabel, styles.flex, { fontSize: fs(18) }]}>Порядок разделов на главной</Text>

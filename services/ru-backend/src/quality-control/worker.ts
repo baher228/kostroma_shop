@@ -14,6 +14,7 @@ export type QualityControlWorkerOptions = {
   leaseMs: number;
   pollIntervalMs: number;
   contextWaitMs?: number;
+  nexaraRecordingsFrom?: string | null;
 };
 
 const normalizeProcessingError = (error: unknown): QcError => {
@@ -29,7 +30,9 @@ export class QualityControlWorker {
   constructor(private readonly options: QualityControlWorkerOptions) {}
 
   async runOnce(): Promise<boolean> {
-    const job = await this.options.repository.claimJob(this.options.maxAttempts, this.options.leaseMs);
+    const job = await this.options.repository.claimJob(
+      this.options.maxAttempts, this.options.leaseMs, this.options.nexaraRecordingsFrom,
+    );
     if (!job) return false;
     try {
       if (job.stage === 'transcription') {
@@ -129,5 +132,6 @@ export const createQualityControlWorker = () => {
     leaseMs: qcConfig.leaseMs,
     pollIntervalMs: qcConfig.pollIntervalMs,
     contextWaitMs: 360000,
+    nexaraRecordingsFrom: qcConfig.nexaraRecordingsFrom,
   });
 };

@@ -28,6 +28,7 @@ test('createProduct writes the full product metadata payload', async () => {
               unit_price_rub_vat: String(params[8]),
               min_stock_units: params[9],
               max_stock_units: params[10],
+              order_quantum: String(params[11]),
             }],
           };
         },
@@ -48,11 +49,12 @@ test('createProduct writes the full product metadata payload', async () => {
     unitPriceRubVat: 91.25,
     minStockUnits: 2,
     maxStockUnits: 18,
+    orderQuantum: 2.5,
   });
 
   assert.match(capturedSql, /pack_type/);
   assert.match(capturedSql, /unit_price_rub_vat/);
-  assert.deepEqual(capturedParams.slice(1), ['Творог 5%', 'Молоко', 'Творог', 'стакан', 12, 3, 10, 91.25, 2, 18]);
+  assert.deepEqual(capturedParams.slice(1), ['Творог 5%', 'Молоко', 'Творог', 'стакан', 12, 3, 10, 91.25, 2, 18, 2.5]);
   assert.equal(product.packType, 'стакан');
   assert.equal(product.unitsInPack, 12);
   assert.equal(product.packWeightKg, 3);
@@ -60,4 +62,5 @@ test('createProduct writes the full product metadata payload', async () => {
   assert.equal(product.unitPriceRubVat, 91.25);
   assert.equal(product.minStockUnits, 2);
   assert.equal(product.maxStockUnits, 18);
+  assert.equal(product.orderQuantum, 2.5);
 });

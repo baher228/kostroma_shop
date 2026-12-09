@@ -16,6 +16,7 @@ type ProductDbRow = {
   pack_type: string | null;
   units_in_pack: number | null;
   pack_weight_kg: number | string | null;
+  order_quantum: number | string | null;
   shelf_life_days: number | null;
   unit_price_rub_vat: number | string | null;
   min_stock_units: number | null;
@@ -60,6 +61,7 @@ type CreateProductInput = {
   packType: string;
   unitsInPack: number;
   packWeightKg: number;
+  orderQuantum?: number | null;
   shelfLifeDays: number;
   unitPriceRubVat: number;
   minStockUnits: number;
@@ -149,6 +151,7 @@ const mapProduct = (row: ProductDbRow): StockProduct => ({
   packType: row.pack_type,
   unitsInPack: row.units_in_pack,
   packWeightKg: toNullableNumber(row.pack_weight_kg),
+  orderQuantum: toNullableNumber(row.order_quantum ?? null),
   shelfLifeDays: row.shelf_life_days,
   unitPriceRubVat: toNullableNumber(row.unit_price_rub_vat),
   minStockUnits: row.min_stock_units,
@@ -315,7 +318,7 @@ export const deleteProductSubcategory = async (businessCategory: BusinessCategor
 export const listProducts = async (): Promise<StockProduct[]> => {
   const result = await opsDb.query<ProductDbRow>(
     `
-      SELECT id, name, business_category, category, pack_type, units_in_pack, pack_weight_kg, shelf_life_days, unit_price_rub_vat, min_stock_units, max_stock_units
+      SELECT id, name, business_category, category, pack_type, units_in_pack, pack_weight_kg, order_quantum, shelf_life_days, unit_price_rub_vat, min_stock_units, max_stock_units
       FROM stock_products
       WHERE is_active = TRUE
       ORDER BY business_category ASC, display_order ASC NULLS LAST, created_at ASC, name ASC;
@@ -344,10 +347,11 @@ export const createProduct = async (input: CreateProductInput): Promise<StockPro
         unit_price_rub_vat,
         min_stock_units,
         max_stock_units,
+        order_quantum,
         created_at
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
-      RETURNING id, name, business_category, category, pack_type, units_in_pack, pack_weight_kg, shelf_life_days, unit_price_rub_vat, min_stock_units, max_stock_units;
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW())
+      RETURNING id, name, business_category, category, pack_type, units_in_pack, pack_weight_kg, order_quantum, shelf_life_days, unit_price_rub_vat, min_stock_units, max_stock_units;
     `,
     [
       id,
@@ -361,6 +365,7 @@ export const createProduct = async (input: CreateProductInput): Promise<StockPro
       input.unitPriceRubVat,
       input.minStockUnits,
       input.maxStockUnits,
+      input.orderQuantum ?? null,
     ],
   );
   return mapProduct(result.rows[0]);
@@ -398,7 +403,7 @@ export const updateProductMeta = async (
   if (!updates.length) {
     const current = await opsDb.query<ProductDbRow>(
       `
-        SELECT id, name, business_category, category, pack_type, units_in_pack, pack_weight_kg, shelf_life_days, unit_price_rub_vat, min_stock_units, max_stock_units
+        SELECT id, name, business_category, category, pack_type, units_in_pack, pack_weight_kg, order_quantum, shelf_life_days, unit_price_rub_vat, min_stock_units, max_stock_units
         FROM stock_products
         WHERE id = $1
         LIMIT 1;
@@ -414,7 +419,7 @@ export const updateProductMeta = async (
       UPDATE stock_products
       SET ${updates.join(', ')}
       WHERE id = $${index}
-      RETURNING id, name, business_category, category, pack_type, units_in_pack, pack_weight_kg, shelf_life_days, unit_price_rub_vat, min_stock_units, max_stock_units;
+      RETURNING id, name, business_category, category, pack_type, units_in_pack, pack_weight_kg, order_quantum, shelf_life_days, unit_price_rub_vat, min_stock_units, max_stock_units;
     `,
     params,
   );
@@ -453,6 +458,9 @@ export const updateProduct = async (
   if (Object.prototype.hasOwnProperty.call(patch, 'packWeightKg')) {
     addUpdate('pack_weight_kg', patch.packWeightKg);
   }
+  if (Object.prototype.hasOwnProperty.call(patch, 'orderQuantum')) {
+    addUpdate('order_quantum', patch.orderQuantum);
+  }
   if (Object.prototype.hasOwnProperty.call(patch, 'shelfLifeDays')) {
     addUpdate('shelf_life_days', patch.shelfLifeDays);
   }
@@ -469,7 +477,7 @@ export const updateProduct = async (
   if (!updates.length) {
     const current = await opsDb.query<ProductDbRow>(
       `
-        SELECT id, name, business_category, category, pack_type, units_in_pack, pack_weight_kg, shelf_life_days, unit_price_rub_vat, min_stock_units, max_stock_units
+        SELECT id, name, business_category, category, pack_type, units_in_pack, pack_weight_kg, order_quantum, shelf_life_days, unit_price_rub_vat, min_stock_units, max_stock_units
         FROM stock_products
         WHERE id = $1
         LIMIT 1;
@@ -491,7 +499,7 @@ export const updateProduct = async (
       UPDATE stock_products
       SET ${updates.join(', ')}
       WHERE id = $${index}
-      RETURNING id, name, business_category, category, pack_type, units_in_pack, pack_weight_kg, shelf_life_days, unit_price_rub_vat, min_stock_units, max_stock_units;
+      RETURNING id, name, business_category, category, pack_type, units_in_pack, pack_weight_kg, order_quantum, shelf_life_days, unit_price_rub_vat, min_stock_units, max_stock_units;
     `,
     params,
   );
@@ -579,7 +587,7 @@ export const getStockTable = async (
   const [productsResult, valuesResult, dashboardOverridesResult, subcategoriesResult] = await Promise.all([
     opsDb.query<ProductDbRow>(
       `
-        SELECT id, name, business_category, category, pack_type, units_in_pack, pack_weight_kg, shelf_life_days, unit_price_rub_vat
+        SELECT id, name, business_category, category, pack_type, units_in_pack, pack_weight_kg, order_quantum, shelf_life_days, unit_price_rub_vat
                , min_stock_units, max_stock_units, inventory_price_rub, markdown_price_rub
         FROM stock_products
         WHERE business_category = $1
@@ -719,6 +727,7 @@ export const getStockTable = async (
       packType: product.pack_type,
       unitsInPack: product.units_in_pack,
       packWeightKg: toNullableNumber(product.pack_weight_kg),
+      orderQuantum: toNullableNumber(product.order_quantum ?? null),
       shelfLifeDays: product.shelf_life_days,
       unitPriceRubVat: toNullableNumber(product.unit_price_rub_vat),
       minStockUnits: product.min_stock_units,

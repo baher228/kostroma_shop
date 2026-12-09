@@ -65,6 +65,7 @@ import {
   sanitizeOrderValue,
 } from '../../../shared/dashboard-calculations';
 import { isBreadSectionBreakProduct, managerProductName } from '../../../shared/product-display';
+import { mgOrderAmount } from '../../../shared/mg-order-amount';
 import { isTabletEntryOpenForDate, isTabletEntryOpenToday } from '../../../shared/entry-window';
 import { useMinuteClock } from '../hooks/useMinuteClock';
 import { InventorySubmission, ProductCategory, Session, Shop, StockTable, StockTableRow } from '../types/models';
@@ -369,8 +370,8 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
   const countKind = stockKind === 'markdown' ? 'markdown' : 'inventory';
   const isMarkdown = countKind === 'markdown';
   const now = useMinuteClock();
-  const isStockEntryLocked = (date: string) =>
-    !canManage && stockKind === 'stock' && !isTabletEntryOpenForDate(date, now);
+  const isStockEntryLocked = (businessCategory: BusinessCategory, date: string) =>
+    !canManage && stockKind === 'stock' && !isTabletEntryOpenForDate(businessCategory, date, now);
   const alertStockEntryLocked = (date: string) =>
     Alert.alert('Ещё рано', `Остатки за ${formatDate(date)} можно вносить с 18:00.`);
   const maxCellValue = isInventory ? MAX_INVENTORY_VALUE : MAX_STOCK_VALUE;
@@ -517,6 +518,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
   const isMilkTable = activeBusinessCategory === 'Молоко';
   const usesMilkTones = (['Хлеб', 'Деликатесы', 'Сыр', 'Мороженое', 'Курица'] as BusinessCategory[]).includes(activeBusinessCategory);
   const usesEveningStockHeaders = activeBusinessCategory === 'Хлеб' || activeBusinessCategory === 'Деликатесы' || activeBusinessCategory === 'Сыр';
+  const showsMgOrderAmount = activeBusinessCategory === 'Деликатесы';
 
   const orderedRows = useMemo(
     () => sortStockTableRowsLikeImage(visibleRows),
@@ -744,7 +746,8 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
     }
 
     const currentCell = editingCell;
-    if (isStockEntryLocked(currentCell.date)) {
+    const row = table.rows.find((item) => item.productId === currentCell.productId);
+    if (isStockEntryLocked(row?.businessCategory ?? table.businessCategory, currentCell.date)) {
       setEditingCell(null);
       alertStockEntryLocked(currentCell.date);
       return;
@@ -752,7 +755,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
     const key = `${currentCell.productId}:${currentCell.date}`;
     const nextValue = sanitizeStockValue(editingValue, maxCellValue);
     const nextRow = continueToNext ? getNextRow(currentCell.productId) : null;
-    const previousValue = table.rows.find((row) => row.productId === currentCell.productId)?.values[currentCell.date] ?? '';
+    const previousValue = row?.values[currentCell.date] ?? '';
     const advancesOptimistically = Boolean(continueToNext && nextRow);
 
     try {
@@ -1198,6 +1201,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                   const key = `${row.productId}:${date}`;
                   const pending = pendingKeys[key];
                   const value = row.values[date] ?? '';
+                  const entryLocked = isStockEntryLocked(row.businessCategory, date);
 
                   return (
                     <View key={date} style={styles.workerDateSlot}>
@@ -1212,9 +1216,9 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                           secondWeekBoundaryStyle(date),
                           isMilkTable && isTuesday(date) && styles.workerTuesdayBoundary,
                           pending && styles.pendingCell,
-                          isStockEntryLocked(date) && styles.lockedCell,
+                          entryLocked && styles.lockedCell,
                         ]}
-                        onPress={() => (isStockEntryLocked(date) ? alertStockEntryLocked(date) : openEditCell(row, date))}
+                        onPress={() => (entryLocked ? alertStockEntryLocked(date) : openEditCell(row, date))}
                       >
                         <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.valueText, styles.workerValueText]}>{value || '-'}</Text>
                       </Pressable>
@@ -1287,12 +1291,13 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
             <View style={styles.headerRow}>
               {table?.dates.map((date) => (
                 <View key={date} style={styles.dailyDateSlot}>
-                  <View style={styles.dailyHeaderGroup}>
+                  <View style={[styles.dailyHeaderGroup, showsMgOrderAmount && styles.dailyGroupWithOrderAmount]}>
                     <Text style={styles.dateWeekdayText}>{formatWeekday(date)}</Text>
                     <Text style={styles.dateDayText}>{formatDate(date)}</Text>
                     <View style={styles.dailySubHeaderRow}>
                       <Text style={[styles.dailySubHeaderText, usesEveningStockHeaders && styles.breadDailySubHeaderText]}>{usesEveningStockHeaders ? 'Остаток вечер' : 'Ост'}</Text>
                       <Text style={[styles.dailySubHeaderText, styles.dailyOrderSubHeaderText, usesEveningStockHeaders && styles.breadDailySubHeaderText, usesMilkTones && styles.dashboardHeaderOrder]}>{usesEveningStockHeaders ? 'Заказ на' : 'Зак'}</Text>
+                      {showsMgOrderAmount && <Text style={[styles.dailySubHeaderText, styles.breadDailySubHeaderText, styles.dashboardHeaderNeutral]}>Заказ кг/шт</Text>}
                       <Text style={[styles.dailySubHeaderText, usesEveningStockHeaders && styles.breadDailySubHeaderText, usesMilkTones && styles.dashboardHeaderYellow]}>{usesEveningStockHeaders ? 'Продано' : 'Прод'}</Text>
                     </View>
                   </View>
@@ -1319,7 +1324,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                     const orderDate = dailyOrderDateForStockDate(date, activeBusinessCategory);
                     return (
                       <View key={`${row.productId}:${date}`} style={styles.dailyDateSlot}>
-                        <View style={styles.dailyValueGroup}>
+                        <View style={[styles.dailyValueGroup, showsMgOrderAmount && styles.dailyGroupWithOrderAmount]}>
                           <Pressable style={[styles.cell, styles.dailyValueCell]} onPress={() => openEditCell(row, date)}>
                             <Text style={styles.valueText}>{row.values[date] || '-'}</Text>
                           </Pressable>
@@ -1334,6 +1339,11 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                               placeholderTextColor="#6d7d72"
                             />
                           </View>
+                          {showsMgOrderAmount && (
+                            <View style={[styles.cell, styles.dailyValueCell, styles.dashboardValueNeutral]}>
+                              <Text style={styles.valueText}>{mgOrderAmount(row.orderQuantum, orderPacksForDate(row.productId, orderDate)) || '-'}</Text>
+                            </View>
+                          )}
                           <View style={[styles.cell, styles.dailyValueCell, usesMilkTones && styles.dashboardValueYellow]}>
                             <Text style={styles.valueText}>{soldForDate(row, date) || '-'}</Text>
                           </View>
@@ -1618,7 +1628,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
       </View>
 
       {!!error && <Text style={styles.error}>{error}</Text>}
-      {!canManage && !isInventory && !isTabletEntryOpenToday(now) && (
+      {!canManage && !isInventory && !isTabletEntryOpenToday(activeBusinessCategory, now) && (
         <Text style={styles.entryLockNotice}>Остатки за сегодня можно вносить с 18:00.</Text>
       )}
 
@@ -2591,6 +2601,9 @@ const styles = StyleSheet.create({
   dailyValueGroup: {
     width: 154,
     flexDirection: 'row',
+  },
+  dailyGroupWithOrderAmount: {
+    width: 210,
   },
   dailyValueCell: {
     width: 56,

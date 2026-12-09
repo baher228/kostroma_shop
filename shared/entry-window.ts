@@ -1,3 +1,5 @@
+import type { BusinessCategory } from './dashboard-config';
+
 export const TABLET_ENTRY_OPEN_HOUR = 18;
 
 const parseDateKey = (dateKey: string): Date => {
@@ -12,12 +14,19 @@ const toDateKey = (date: Date): string => {
   return `${year}-${month}-${day}`;
 };
 
-// Data for a day opens at 18:00 local time on that same day; earlier days stay open.
-export const isTabletEntryOpenForDate = (dateKey: string, now: Date = new Date()): boolean => {
+// МГ is open at any time. Other categories open at 18:00 local time on the selected day.
+export const isTabletEntryOpenForDate = (
+  businessCategory: BusinessCategory,
+  dateKey: string,
+  now: Date = new Date(),
+): boolean => {
+  if (businessCategory === 'Деликатесы') return true;
   const opensAt = parseDateKey(dateKey);
   opensAt.setHours(TABLET_ENTRY_OPEN_HOUR, 0, 0, 0);
   return now.getTime() >= opensAt.getTime();
 };
 
-export const isTabletEntryOpenToday = (now: Date = new Date()): boolean =>
-  isTabletEntryOpenForDate(toDateKey(now), now);
+export const isTabletEntryOpenToday = (
+  businessCategory: BusinessCategory,
+  now: Date = new Date(),
+): boolean => isTabletEntryOpenForDate(businessCategory, toDateKey(now), now);

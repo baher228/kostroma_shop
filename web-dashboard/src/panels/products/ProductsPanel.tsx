@@ -1097,7 +1097,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
                     <small>{eveningHeaderLines(usesEveningStockHeaders ? orderHeaderDateForStockDate(date, activeBusinessCategory) : dailyOrderDateForStockDate(date, activeBusinessCategory))}</small>
                   </th>
                   {showsMgOrderAmount && (
-                    <th className={usesMilkTones ? 'dashboard-tone-order' : undefined}>
+                    <th className="dashboard-tone-neutral">
                       Заказ кг/шт
                       <small>{eveningHeaderLines(orderHeaderDateForStockDate(date, activeBusinessCategory))}</small>
                     </th>
@@ -1168,7 +1168,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
                           }}
                         />
                       </td>
-                      {showsMgOrderAmount && <td className="dashboard-value-order">{mgOrderAmount(row.orderQuantum, orderPacksForDate(row.productId, orderDate)) || '-'}</td>}
+                      {showsMgOrderAmount && <td className="dashboard-value-neutral">{mgOrderAmount(row.orderQuantum, orderPacksForDate(row.productId, orderDate)) || '-'}</td>}
                       <td className={[usesMilkTones ? 'dashboard-value-yellow' : '', isWeekEndDate(date) ? 'week-end-col' : ''].filter(Boolean).join(' ') || undefined}>{soldFor(row, date) || '-'}</td>
                       {isWeekStockDate(date) && <td className="week-stock-col">{weekStockFor(row, date) || '-'}</td>}
                     </React.Fragment>

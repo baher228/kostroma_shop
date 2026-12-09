@@ -1297,7 +1297,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                     <View style={styles.dailySubHeaderRow}>
                       <Text style={[styles.dailySubHeaderText, usesEveningStockHeaders && styles.breadDailySubHeaderText]}>{usesEveningStockHeaders ? 'Остаток вечер' : 'Ост'}</Text>
                       <Text style={[styles.dailySubHeaderText, styles.dailyOrderSubHeaderText, usesEveningStockHeaders && styles.breadDailySubHeaderText, usesMilkTones && styles.dashboardHeaderOrder]}>{usesEveningStockHeaders ? 'Заказ на' : 'Зак'}</Text>
-                      {showsMgOrderAmount && <Text style={[styles.dailySubHeaderText, styles.breadDailySubHeaderText, usesMilkTones && styles.dashboardHeaderOrder]}>Заказ кг/шт</Text>}
+                      {showsMgOrderAmount && <Text style={[styles.dailySubHeaderText, styles.breadDailySubHeaderText, styles.dashboardHeaderNeutral]}>Заказ кг/шт</Text>}
                       <Text style={[styles.dailySubHeaderText, usesEveningStockHeaders && styles.breadDailySubHeaderText, usesMilkTones && styles.dashboardHeaderYellow]}>{usesEveningStockHeaders ? 'Продано' : 'Прод'}</Text>
                     </View>
                   </View>
@@ -1340,7 +1340,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                             />
                           </View>
                           {showsMgOrderAmount && (
-                            <View style={[styles.cell, styles.dailyValueCell, usesMilkTones && styles.dashboardValueOrder]}>
+                            <View style={[styles.cell, styles.dailyValueCell, styles.dashboardValueNeutral]}>
                               <Text style={styles.valueText}>{mgOrderAmount(row.orderQuantum, orderPacksForDate(row.productId, orderDate)) || '-'}</Text>
                             </View>
                           )}

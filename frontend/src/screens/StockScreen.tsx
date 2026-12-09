@@ -370,8 +370,8 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
   const countKind = stockKind === 'markdown' ? 'markdown' : 'inventory';
   const isMarkdown = countKind === 'markdown';
   const now = useMinuteClock();
-  const isStockEntryLocked = (date: string) =>
-    !canManage && stockKind === 'stock' && !isTabletEntryOpenForDate(date, now);
+  const isStockEntryLocked = (businessCategory: BusinessCategory, date: string) =>
+    !canManage && stockKind === 'stock' && !isTabletEntryOpenForDate(businessCategory, date, now);
   const alertStockEntryLocked = (date: string) =>
     Alert.alert('Ещё рано', `Остатки за ${formatDate(date)} можно вносить с 18:00.`);
   const maxCellValue = isInventory ? MAX_INVENTORY_VALUE : MAX_STOCK_VALUE;
@@ -746,7 +746,8 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
     }
 
     const currentCell = editingCell;
-    if (isStockEntryLocked(currentCell.date)) {
+    const row = table.rows.find((item) => item.productId === currentCell.productId);
+    if (isStockEntryLocked(row?.businessCategory ?? table.businessCategory, currentCell.date)) {
       setEditingCell(null);
       alertStockEntryLocked(currentCell.date);
       return;
@@ -754,7 +755,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
     const key = `${currentCell.productId}:${currentCell.date}`;
     const nextValue = sanitizeStockValue(editingValue, maxCellValue);
     const nextRow = continueToNext ? getNextRow(currentCell.productId) : null;
-    const previousValue = table.rows.find((row) => row.productId === currentCell.productId)?.values[currentCell.date] ?? '';
+    const previousValue = row?.values[currentCell.date] ?? '';
     const advancesOptimistically = Boolean(continueToNext && nextRow);
 
     try {
@@ -1200,6 +1201,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                   const key = `${row.productId}:${date}`;
                   const pending = pendingKeys[key];
                   const value = row.values[date] ?? '';
+                  const entryLocked = isStockEntryLocked(row.businessCategory, date);
 
                   return (
                     <View key={date} style={styles.workerDateSlot}>
@@ -1214,9 +1216,9 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                           secondWeekBoundaryStyle(date),
                           isMilkTable && isTuesday(date) && styles.workerTuesdayBoundary,
                           pending && styles.pendingCell,
-                          isStockEntryLocked(date) && styles.lockedCell,
+                          entryLocked && styles.lockedCell,
                         ]}
-                        onPress={() => (isStockEntryLocked(date) ? alertStockEntryLocked(date) : openEditCell(row, date))}
+                        onPress={() => (entryLocked ? alertStockEntryLocked(date) : openEditCell(row, date))}
                       >
                         <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.valueText, styles.workerValueText]}>{value || '-'}</Text>
                       </Pressable>
@@ -1626,7 +1628,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
       </View>
 
       {!!error && <Text style={styles.error}>{error}</Text>}
-      {!canManage && !isInventory && !isTabletEntryOpenToday(now) && (
+      {!canManage && !isInventory && !isTabletEntryOpenToday(activeBusinessCategory, now) && (
         <Text style={styles.entryLockNotice}>Остатки за сегодня можно вносить с 18:00.</Text>
       )}
 

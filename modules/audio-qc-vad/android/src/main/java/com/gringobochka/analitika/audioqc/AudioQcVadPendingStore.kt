@@ -39,6 +39,13 @@ object AudioQcVadPendingStore {
     writeJson(context, next)
   }
 
+  @Synchronized
+  fun flush(context: Context): Boolean {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val segments = prefs.getString(KEY_SEGMENTS, null) ?: return true
+    return prefs.edit().putString(KEY_SEGMENTS, segments).commit()
+  }
+
   private fun readJson(context: Context): JSONArray {
     val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_SEGMENTS, "[]")
     return try {

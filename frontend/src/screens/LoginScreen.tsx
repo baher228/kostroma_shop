@@ -16,8 +16,10 @@ export const LoginScreen = ({ onSubmit }: LoginScreenProps) => {
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const { checkingUpdate, checkForAppUpdate } = useAppUpdate();
-  useBlockAutoAppUpdate(submitting || Boolean(username || password));
+  const { canCheck, busy, checkForAppUpdate, isCurrent, updateReady } = useAppUpdate();
+  const hasLoginDraft = submitting || Boolean(username || password);
+  useBlockAutoAppUpdate(hasLoginDraft);
+  const updateDisabled = busy || (updateReady && hasLoginDraft);
 
   const handleSubmit = async () => {
     if (!username.trim() || !password.trim()) {
@@ -81,13 +83,17 @@ export const LoginScreen = ({ onSubmit }: LoginScreenProps) => {
             {submitting ? <ActivityIndicator color="#ffffff" /> : <Text style={styles.buttonText}>Войти</Text>}
           </Pressable>
 
-          <Pressable
-            style={[styles.updateButton, checkingUpdate && styles.buttonDisabled]}
-            onPress={() => void checkForAppUpdate()}
-            disabled={checkingUpdate}
-          >
-            <Text style={styles.updateButtonText}>{checkingUpdate ? 'Проверка...' : 'Обновить'}</Text>
-          </Pressable>
+          {canCheck && (
+            <Pressable
+              accessibilityRole="button"
+              style={[styles.updateButton, updateDisabled && styles.buttonDisabled]}
+              onPress={checkForAppUpdate}
+              disabled={updateDisabled}
+            >
+              <Text style={styles.updateButtonText}>{updateReady ? 'Применить сейчас' : 'Проверить обновления'}</Text>
+            </Pressable>
+          )}
+          {isCurrent && <Text accessibilityLiveRegion="polite" style={styles.updateButtonText}>Установлена последняя версия.</Text>}
           <TabletApkDownloadLink style={styles.downloadLink} />
         </View>
       </ScrollView>

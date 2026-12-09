@@ -25,7 +25,6 @@ import { TasksPanel } from '../components/TasksPanel';
 import { UsersPanel } from '../components/UsersPanel';
 import { FobQrCard } from '../components/FobQrCard';
 import { FobScannerPanel } from '../components/FobScannerPanel';
-import { useAppUpdate } from '../hooks/useAppUpdate';
 import { useBlockAutoAppUpdate } from '../hooks/useAutoAppUpdate';
 import { useHomePreferences } from '../hooks/useHomePreferences';
 import { SectionHeader } from '../components/home/SectionHeader';
@@ -361,7 +360,6 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
   const [newProductMinStockUnits, setNewProductMinStockUnits] = useState('');
   const [newProductMaxStockUnits, setNewProductMaxStockUnits] = useState('');
   const [addingProduct, setAddingProduct] = useState(false);
-  const { checkingUpdate, checkForAppUpdate, applyAppUpdate, versionDetail, updateAvailable } = useAppUpdate();
   const homePreferences = useHomePreferences(session.user.id);
   const fontScale = fontScaleFor(homePreferences.fontSize);
 
@@ -1654,8 +1652,6 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
           groups={homeGroups}
           fontScale={fontScale}
           refreshKey={taskNotificationVersion}
-          updateAvailable={updateAvailable}
-          onApplyUpdate={() => void applyAppUpdate()}
           onOpenSection={setActiveTab}
           onSearchProducts={(nextQuery) => {
             setQuery(nextQuery);
@@ -1671,10 +1667,6 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
           groups={homeGroups}
           fontScale={fontScale}
           fontSize={homePreferences.fontSize}
-          versionDetail={versionDetail}
-          updateAvailable={updateAvailable}
-          checkingUpdate={checkingUpdate}
-          onCheckUpdate={() => void checkForAppUpdate()}
           onChangeFontSize={homePreferences.setFontSize}
           onChangeSectionOrder={homePreferences.setSectionOrder}
           onOpenSupport={() => setActiveTab('support')}

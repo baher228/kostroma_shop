@@ -2,7 +2,7 @@
   "expo": {
     "name": "Analitika Tablet",
     "slug": "analitika",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -11,7 +11,8 @@
       "policy": "appVersion"
     },
     "updates": {
-      "url": "https://u.expo.dev/cf59a444-8fe3-408b-93ad-76c692c0b1d2"
+      "url": "https://u.expo.dev/cf59a444-8fe3-408b-93ad-76c692c0b1d2",
+      "checkAutomatically": "ON_ERROR_RECOVERY"
     },
     "splash": {
       "image": "./assets/splash-icon.png",
@@ -23,7 +24,7 @@
     },
     "android": {
       "package": "com.gringobochka.analitika",
-      "versionCode": 4,
+      "versionCode": 5,
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
@@ -67,6 +68,7 @@
         }
       ],
       "./withCleartextTraffic",
+      "./withTabletRestart",
       "expo-audio"
     ],
     "extra": {

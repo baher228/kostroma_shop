@@ -8,9 +8,6 @@ export const homeTheme = {
   accentSoft: '#e4ece4',
   badgeBg: '#fde4e1',
   badgeText: '#b42318',
-  bannerBg: '#fdf3d8',
-  bannerText: '#6b4a12',
-  bannerButton: '#6b4a12',
   danger: '#b42318',
 };
 

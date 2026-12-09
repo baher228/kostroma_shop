@@ -137,7 +137,7 @@ const suggestDelicaciesPacks = (
   const deliveredOrder = orders.find((order) => order.productId === row.productId && order.orderDate === stockDate);
   const previousDate = parseDateKey(stockDate);
   previousDate.setDate(previousDate.getDate() - 1);
-  const previousStock = deliveredOrder?.stockOnHand ?? parseStock(row.values[toDateKey(previousDate)]);
+  const previousStock = parseStock(row.values[toDateKey(previousDate)]) ?? deliveredOrder?.stockOnHand ?? null;
   if (previousStock === null) {
     return 0;
   }

@@ -5,6 +5,7 @@ import type { Database } from '../db/dbFactory';
 import type { SessionUser } from '../domain/types';
 import { classifyQuality, validateAnalysis } from '../quality-control/analysis';
 import { qcConfig } from '../quality-control/config';
+import type { DialogAssembly, DialogPiece, DialogSource } from '../quality-control/dialog';
 import { retentionForAnalysis } from '../quality-control/retention';
 import { AnalysisResult, CreateSessionInput, DialogContext, DialogTranscript, ProviderMetadata, QcError, QcFilters, QcJob, QcMedia, QcSession, SttResult } from '../quality-control/types';
 
@@ -39,7 +40,8 @@ export const assertQcScope = (user: SessionUser, session: Pick<QcSession, 'shopI
 };
 
 const latestJoin = `LEFT JOIN LATERAL (SELECT * FROM qc_analysis_results ar
-  WHERE ar.session_id=s.id ORDER BY ar.version DESC LIMIT 1) a ON TRUE`;
+  WHERE ar.session_id=s.id AND s.analysis_disposition IS DISTINCT FROM 'insufficient_data'
+  ORDER BY ar.version DESC LIMIT 1) a ON TRUE`;
 
 export class QualityControlRepository {
   constructor(private readonly db: Database = personalDb) {}
@@ -170,6 +172,8 @@ export class QualityControlRepository {
       const audio = await client.query("SELECT id FROM qc_media WHERE session_id=$1 AND type='audio'", [sessionId]);
       if (!audio.rows.length) throw new QcError('AUDIO_REQUIRED', 'Upload audio before processing.', 409);
       if (reanalyze) {
+        const member = await client.query('SELECT 1 FROM qc_dialog_members WHERE session_id=$1', [sessionId]);
+        if (member.rows.length) throw new QcError('QC_DIALOG_MEMBER', 'Reanalyze the first recording of the dialog.', 409);
         const prior = await client.query('SELECT * FROM qc_processing_jobs WHERE session_id=$1 AND idempotency_key=$2', [sessionId, `reanalyze:${idempotencyKey}`]);
         if (prior.rows[0]) return mapJob(prior.rows[0]);
       }
@@ -197,7 +201,10 @@ export class QualityControlRepository {
     const result = await this.db.query('SELECT * FROM qc_processing_jobs WHERE session_id=$1 ORDER BY created_at DESC,id DESC', [sessionId]);
     // Fencing tokens are worker internals and must not be exposed to API callers.
     const jobs = result.rows.map((r: Row) => ({ ...mapJob(r), leaseToken: null }));
-    return { sessionId, status: session.status, jobs, latestJob: jobs[0] ?? null };
+    const decision = (await this.db.query(`SELECT s.analysis_disposition,m.anchor_session_id FROM qc_sessions s
+      LEFT JOIN qc_dialog_members m ON m.session_id=s.id WHERE s.id=$1`, [sessionId])).rows[0];
+    return { sessionId, status: session.status, jobs, latestJob: jobs[0] ?? null,
+      analysisDisposition: decision?.analysis_disposition ?? null, dialogSessionId: decision?.anchor_session_id ?? null };
   }
 
   async readTranscript(transcriptId: string, db: Queryable = this.db): Promise<DialogTranscript> {
@@ -217,16 +224,18 @@ export class QualityControlRepository {
     return r ? { id: r.id, transcript: await this.readTranscript(r.id), metadata: r.technical_metadata, createdAt: iso(r.created_at) } : null;
   }
 
-  async readDialogContext(sessionId: string): Promise<{ context: DialogContext; waiting: boolean }> {
+  async readDialogContext(sessionId: string): Promise<{ context: DialogContext; waiting: boolean; currentStart: string; nextPiece: DialogPiece | null }> {
     const current = (await this.db.query(`SELECT s.*,r.device_id FROM qc_sessions s
       LEFT JOIN audio_qc_recordings r ON r.local_recording_id=s.external_session_id AND r.shop_id=s.shop_id
       WHERE s.id=$1`, [sessionId])).rows[0];
     if (!current) throw new QcError('SESSION_NOT_FOUND', 'QC session not found.', 404);
     const context: DialogContext = { previous: null, next: null };
+    const currentStart = iso(current.started_at);
     // The existing tablet recording registry supplies stable device identity.
     // An uploader account alone is insufficient when several tablets share it.
-    if (!current.device_id) return { context, waiting: true };
+    if (!current.device_id) return { context, waiting: true, currentStart, nextPiece: null };
     let waiting = false;
+    let nextPiece: DialogPiece | null = null;
     for (const direction of ['previous', 'next'] as const) {
       const previous = direction === 'previous';
       // Select the immediate recording first. Never skip an untranscribed or
@@ -255,8 +264,19 @@ export class QualityControlRepository {
       }
       const transcript = await this.readTranscript(neighbor.transcript_id);
       context[direction] = { language: transcript.language, gapSeconds, segments: transcript.segments };
+      if (!previous && gapSeconds <= 20 && neighbor.status === 'analysis_queued') {
+        nextPiece = { transcriptId: neighbor.transcript_id, startedAt: iso(neighbor.started_at), transcript };
+      }
     }
-    return { context, waiting };
+    return { context, waiting, currentStart, nextPiece };
+  }
+
+  async readDialogMembers(anchorId: string): Promise<DialogPiece[]> {
+    const result = await this.db.query(`SELECT s.started_at,t.id AS transcript_id FROM qc_dialog_members m
+      JOIN qc_sessions s ON s.id=m.session_id JOIN qc_transcripts t ON t.session_id=s.id
+      WHERE m.anchor_session_id=$1 ORDER BY m.position`, [anchorId]);
+    return Promise.all(result.rows.map(async (row: Row) => ({ transcriptId: row.transcript_id,
+      startedAt: iso(row.started_at), transcript: await this.readTranscript(row.transcript_id) })));
   }
 
   async deferAnalysisForContext(job: QcJob, delayMs: number): Promise<boolean> {
@@ -272,14 +292,35 @@ export class QualityControlRepository {
 
   async getAnalysis(user: SessionUser, sessionId: string, history = false) {
     await this.session(user, sessionId, this.db, false, true);
-    const result = await this.db.query(`SELECT * FROM qc_analysis_results WHERE session_id=$1
-      ORDER BY version DESC ${history ? '' : 'LIMIT 1'}`, [sessionId]);
-    const mapped = result.rows.map((r: Row) => ({ id: r.id, sessionId: r.session_id, transcriptId: r.transcript_id,
+    const result = await this.db.query(`SELECT a.* FROM qc_analysis_results a JOIN qc_sessions s ON s.id=a.session_id
+      WHERE a.session_id=$1 AND ($2 OR s.analysis_disposition IS DISTINCT FROM 'insufficient_data')
+      ORDER BY version DESC ${history ? '' : 'LIMIT 1'}`, [sessionId, history]);
+    const mapped = result.rows.map((r: Row) => {
+      const { dialogSources, claimEvidence, ...metadata } = r.technical_metadata as {
+        dialogSources?: DialogSource[]; claimEvidence?: AnalysisResult['claimEvidence']; [key: string]: unknown;
+      };
+      const structuredResult = r.structured_result as AnalysisResult['analysis'];
+      const projectEvidence = (findings: typeof structuredResult.problems) => findings.map(finding => ({ ...finding,
+        evidence: finding.evidence.flatMap(evidence => {
+          const source = dialogSources?.[evidence.segmentIndex];
+          return source?.sessionId === sessionId ? [{ ...evidence, segmentIndex: source.segmentIndex }] : [];
+        }),
+      }));
+      const locate = (evidence: typeof structuredResult.problems[number]['evidence'][number]) => ({ quote: evidence.quote,
+        ...dialogSources?.[evidence.segmentIndex] });
+      return { id: r.id, sessionId: r.session_id, transcriptId: r.transcript_id,
       provider: r.provider, model: r.model, promptVersion: r.prompt_version, scorecardVersion: r.scorecard_version,
       schemaVersion: r.schema_version, overallScore: r.overall_score, qualityClass: r.quality_class,
       version: r.version,
       customerSentiment: r.customer_sentiment, customerSatisfaction: r.customer_satisfaction,
-      structuredResult: r.structured_result, metadata: r.technical_metadata, analyzedAt: iso(r.analyzed_at) }));
+      structuredResult: dialogSources ? { ...structuredResult, problems: projectEvidence(structuredResult.problems),
+        violations: projectEvidence(structuredResult.violations) } : structuredResult,
+      ...(dialogSources ? { dialog: { sessionIds: [...new Set(dialogSources.map(source => source.sessionId))],
+        evidence: [...structuredResult.problems, ...structuredResult.violations].map(finding => ({ type: finding.type,
+          description: finding.description, evidence: finding.evidence.map(locate) })),
+        claims: Object.entries(claimEvidence ?? {}).map(([claim, evidence]) => ({ claim, evidence: evidence.map(locate) })),
+      } } : {}), metadata, analyzedAt: iso(r.analyzed_at) };
+    });
     return history ? mapped : mapped[0] ?? null;
   }
 
@@ -301,14 +342,23 @@ export class QualityControlRepository {
           WHERE session_id=$1 AND type='audio' AND pinned_at IS NULL AND deleted_at IS NULL`,
         [r.session_id, qcConfig.retentionBadHours * 60 * 60 * 1000]);
       }
-      const result = await client.query(`SELECT * FROM qc_processing_jobs
-        WHERE (status='queued' AND available_at<=NOW()) OR (status='running' AND lease_expires_at<NOW() AND attempt<$1)
-        ORDER BY available_at,created_at,id FOR UPDATE SKIP LOCKED LIMIT 1`, [maxAttempts]);
+      const pause = (await client.query(`SELECT paused_at,retry_at<=NOW() AS probe_due
+        FROM qc_nexara_pause WHERE singleton FOR UPDATE`)).rows[0];
+      const result = await client.query(`SELECT j.* FROM qc_processing_jobs j
+        WHERE ((j.status='queued' AND j.available_at<=NOW())
+          OR (j.status='running' AND j.lease_expires_at<NOW() AND j.attempt<$1))
+          AND (j.stage<>'transcription' OR $2::boolean)
+        ORDER BY j.available_at,j.created_at,j.id FOR UPDATE OF j SKIP LOCKED LIMIT 1`,
+      [maxAttempts, !pause.paused_at || pause.probe_due]);
       if (!result.rows[0]) return null;
       const r = result.rows[0];
       const token = randomUUID();
       const updated = await client.query(`UPDATE qc_processing_jobs SET status='running',attempt=attempt+1,
         lease_token=$2,lease_expires_at=NOW()+($3 * INTERVAL '1 millisecond'),started_at=NOW(),updated_at=NOW() WHERE id=$1 RETURNING *`, [r.id, token, leaseMs]);
+      if (pause.paused_at && r.stage === 'transcription') {
+        await client.query(`UPDATE qc_nexara_pause SET retry_at=NOW()+($2 * INTERVAL '1 millisecond'),probe_job_id=$1
+          WHERE singleton`, [r.id, leaseMs]);
+      }
       await client.query('UPDATE qc_sessions SET status=$2,updated_at=NOW() WHERE id=$1', [r.session_id, r.stage === 'transcription' ? 'transcribing' : 'analyzing']);
       return mapJob(updated.rows[0]);
     });
@@ -318,6 +368,19 @@ export class QualityControlRepository {
     const result = await client.query(`SELECT id FROM qc_processing_jobs
       WHERE id=$1 AND status='running' AND lease_token=$2 AND lease_expires_at>NOW() FOR UPDATE`, [job.id, job.leaseToken]);
     return result.rows.length > 0;
+  }
+
+  async deferTranscriptionForBalance(job: QcJob, cooldownMs: number): Promise<boolean> {
+    return this.transaction(async client => {
+      if (job.stage !== 'transcription' || !await this.ownedJob(client, job)) return false;
+      await client.query(`UPDATE qc_nexara_pause SET paused_at=COALESCE(paused_at,NOW()),
+        retry_at=NOW()+($1 * INTERVAL '1 millisecond'),probe_job_id=NULL WHERE singleton`, [cooldownMs]);
+      await client.query(`UPDATE qc_processing_jobs SET status='queued',attempt=GREATEST(attempt-1,0),
+        error_code='NEXARA_BALANCE_ERROR',error_message='Transcription paused until Nexara balance is available.',
+        available_at=NOW(),lease_token=NULL,lease_expires_at=NULL,updated_at=NOW() WHERE id=$1`, [job.id]);
+      await client.query("UPDATE qc_sessions SET status='queued',updated_at=NOW() WHERE id=$1", [job.sessionId]);
+      return true;
+    });
   }
 
   async completeTranscription(job: QcJob, media: QcMedia, result: SttResult): Promise<boolean> {
@@ -335,19 +398,55 @@ export class QualityControlRepository {
           VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, [id('qcs'), transcriptId, position, segment.start, segment.end, segment.speaker, segment.text, segment.confidence ?? null]);
       }
       await client.query("UPDATE qc_processing_jobs SET status='completed',lease_token=NULL,lease_expires_at=NULL,error_code=NULL,error_message=NULL,completed_at=NOW(),updated_at=NOW() WHERE id=$1", [job.id]);
+      await client.query('UPDATE qc_nexara_pause SET paused_at=NULL,retry_at=NULL,probe_job_id=NULL WHERE probe_job_id=$1', [job.id]);
       await this.insertJob(client, job.sessionId, 'analysis', transcriptId, `analysis:${transcriptId}`);
       return true;
     });
   }
 
-  async completeAnalysis(job: QcJob, result: AnalysisResult): Promise<boolean> {
+  async completeUnscoredAnalysis(job: QcJob, reason: 'short_or_unreliable' | 'incomplete_or_unconfirmed' | 'neighbor_already_processed'): Promise<boolean> {
+    return this.transaction(async client => {
+      if (job.stage !== 'analysis' || !await this.ownedJob(client, job)) return false;
+      await client.query(`UPDATE qc_processing_jobs SET status='completed',lease_token=NULL,lease_expires_at=NULL,
+        error_code='QC_INSUFFICIENT_DATA',error_message=$2,completed_at=NOW(),updated_at=NOW() WHERE id=$1`, [job.id, reason]);
+      await client.query(`UPDATE qc_sessions SET status='completed',analysis_disposition='insufficient_data',updated_at=NOW()
+        WHERE id=$1`, [job.sessionId]);
+      await client.query(`UPDATE qc_media SET retention_class='standard',retention_reason='Analysis has insufficient data.',
+        expires_at=GREATEST(expires_at,NOW()+($2 * INTERVAL '1 hour'))
+        WHERE session_id=$1 AND type='audio' AND pinned_at IS NULL AND deleted_at IS NULL`, [job.sessionId, qcConfig.retentionStandardHours]);
+      return true;
+    });
+  }
+
+  async completeAnalysis(job: QcJob, result: AnalysisResult, assembly?: DialogAssembly): Promise<boolean> {
     return this.transaction(async client => {
       if (!await this.ownedJob(client, job)) return false;
       if (job.stage !== 'analysis' || !job.transcriptId) throw new QcError('PROCESSING_INTERNAL_ERROR', 'Invalid analysis job.', 500);
-      const transcript = await this.readTranscript(job.transcriptId, client);
+      const transcript = assembly?.transcript ?? await this.readTranscript(job.transcriptId, client);
       const analysis = validateAnalysis(result.analysis, transcript);
       if (!result.promptVersion.trim() || !result.scorecardVersion.trim() || result.schemaVersion !== analysis.schemaVersion) {
         throw new QcError('ANALYSIS_VERSION_INVALID', 'Analysis version metadata is invalid.', 502, true);
+      }
+      const members = assembly?.pieces.slice(1) ?? [];
+      const memberIds = members.map(piece => piece.transcript.sessionId);
+      const existing = (await client.query(`SELECT session_id FROM qc_dialog_members WHERE anchor_session_id=$1
+        ORDER BY position`, [job.sessionId])).rows.map(row => row.session_id);
+      if (existing.length && JSON.stringify(existing) !== JSON.stringify(memberIds)) return false;
+      if (!existing.length && memberIds.length) {
+        const joined = await client.query(`SELECT j.id,j.session_id,j.transcript_id FROM qc_processing_jobs j
+          WHERE j.session_id=ANY($1::text[]) AND j.stage='analysis' AND j.status='queued'
+            AND NOT EXISTS (SELECT 1 FROM qc_analysis_results a WHERE a.session_id=j.session_id)
+          ORDER BY j.session_id FOR UPDATE OF j`, [memberIds]);
+        if (joined.rows.length !== members.length || !members.every(piece => joined.rows.some(row =>
+          row.session_id === piece.transcript.sessionId && row.transcript_id === piece.transcriptId))) return false;
+        for (const [index, memberId] of memberIds.entries()) {
+          await client.query('INSERT INTO qc_dialog_members(session_id,anchor_session_id,position) VALUES($1,$2,$3)',
+            [memberId, job.sessionId, index + 1]);
+        }
+        await client.query(`UPDATE qc_processing_jobs SET status='completed',error_code=NULL,error_message=NULL,
+          completed_at=NOW(),updated_at=NOW() WHERE id=ANY($1::text[])`, [joined.rows.map(row => row.id)]);
+        await client.query(`UPDATE qc_sessions SET status='completed',analysis_disposition='included_in_dialog',updated_at=NOW()
+          WHERE id=ANY($1::text[])`, [memberIds]);
       }
       const analysisId = id('qca');
       const nextVersion = await client.query('SELECT COALESCE(MAX(version),0)+1 AS version FROM qc_analysis_results WHERE session_id=$1', [job.sessionId]);
@@ -365,17 +464,18 @@ export class QualityControlRepository {
         result.scorecardVersion, result.schemaVersion, Number(nextVersion.rows[0].version), analysis.quality.overallScore, qualityClass, analysis.customer.sentiment,
         analysis.customer.satisfaction, analysis.dialog.hasConflict, analysis.dialog.hasComplaint, analysis.dialog.hasObjection,
         analysis.violations.length, analysis.violations.filter(v => v.severity === 'critical').length,
-        JSON.stringify(analysis), JSON.stringify(technicalMetadata(result.metadata))]);
+        JSON.stringify(analysis), JSON.stringify({ ...technicalMetadata(result.metadata),
+          ...(assembly ? { dialogSources: assembly.sources, claimEvidence: result.claimEvidence } : {}) })]);
       for (const [key, criterion] of Object.entries(analysis.quality.criteria)) {
         await client.query(`INSERT INTO qc_criterion_scores(id,analysis_id,criterion_key,score,max_score,status,comment)
           VALUES($1,$2,$3,$4,$5,$6,$7)`, [id('qcc'), analysisId, key, criterion.score, criterion.maxScore, criterion.status, criterion.comment]);
       }
       await client.query("UPDATE qc_processing_jobs SET status='completed',lease_token=NULL,lease_expires_at=NULL,error_code=NULL,error_message=NULL,completed_at=NOW(),updated_at=NOW() WHERE id=$1", [job.id]);
-      await client.query("UPDATE qc_sessions SET status='completed',updated_at=NOW() WHERE id=$1", [job.sessionId]);
+      await client.query("UPDATE qc_sessions SET status='completed',analysis_disposition='scored',updated_at=NOW() WHERE id=$1", [job.sessionId]);
       await client.query(`UPDATE qc_media SET retention_class=$2,retention_reason=$3,
         expires_at=NOW()+($4 * INTERVAL '1 millisecond')
-        WHERE session_id=$1 AND type='audio' AND pinned_at IS NULL AND deleted_at IS NULL`,
-      [job.sessionId, retention.retentionClass, retention.retentionReason, retention.retentionMs]);
+        WHERE session_id=ANY($1::text[]) AND type='audio' AND pinned_at IS NULL AND deleted_at IS NULL`,
+      [[job.sessionId, ...memberIds], retention.retentionClass, retention.retentionReason, retention.retentionMs]);
       return true;
     });
   }
@@ -385,6 +485,13 @@ export class QualityControlRepository {
       if (!await this.ownedJob(client, job)) return false;
       const retry = error.retryable && job.attempt < maxAttempts;
       const backoff = Math.min(retryBaseMs * 2 ** (job.attempt - 1), 300_000);
+      if (job.stage === 'transcription') {
+        // An empty recognition response still proves that the provider accepted the audio.
+        await client.query(`UPDATE qc_nexara_pause SET probe_job_id=NULL,
+          paused_at=CASE WHEN $2 THEN NULL ELSE paused_at END,
+          retry_at=CASE WHEN $2 THEN NULL ELSE NOW()+INTERVAL '5 minutes' END WHERE probe_job_id=$1`,
+        [job.id, error.code === 'NEXARA_EMPTY_TRANSCRIPT']);
+      }
       await client.query(`UPDATE qc_processing_jobs SET status=$2,error_code=$3,error_message=$4,
         available_at=NOW()+($5 * INTERVAL '1 millisecond'),lease_token=NULL,lease_expires_at=NULL,
         completed_at=CASE WHEN $2='failed' THEN NOW() ELSE NULL END,updated_at=NOW() WHERE id=$1`,
@@ -468,10 +575,79 @@ export class QualityControlRepository {
       WHERE id=$1 AND delete_claim_token=$2 AND deleted_at IS NULL`, [mediaId, claimToken]);
   }
 
+  async operations(day: string | null = null) {
+    const result = await this.db.query(`WITH day AS (
+        SELECT COALESCE($1::date,(NOW() AT TIME ZONE 'Europe/Moscow')::date) AS date
+      ), bounds AS (
+        SELECT date,date::timestamp AT TIME ZONE 'Europe/Moscow' AS start_at,
+          (date+1)::timestamp AT TIME ZONE 'Europe/Moscow' AS end_at FROM day
+      ), recordings AS (
+        SELECT r.shop_id,COUNT(*)::int AS count,COUNT(*) FILTER(WHERE r.ml_session_id IS NULL)::int AS no_session
+        FROM audio_qc_recordings r CROSS JOIN bounds b WHERE r.started_at>=b.start_at AND r.started_at<b.end_at GROUP BY r.shop_id
+      ), processing AS (
+        SELECT s.shop_id,COUNT(*)::int AS received,
+          COUNT(*) FILTER(WHERE COALESCE(f.has_transcript,FALSE))::int AS transcribed,
+          COUNT(*) FILTER(WHERE s.status='transcription_failed')::int AS transcription_failed,
+          COUNT(*) FILTER(WHERE s.status='analysis_failed')::int AS analysis_failed,
+          COUNT(*) FILTER(WHERE s.analysis_disposition='insufficient_data')::int AS insufficient_data,
+          COUNT(*) FILTER(WHERE s.analysis_disposition='included_in_dialog')::int AS included_in_dialog,
+          COUNT(*) FILTER(WHERE COALESCE(f.has_score,FALSE) AND s.analysis_disposition IS DISTINCT FROM 'insufficient_data')::int AS scored
+        FROM qc_sessions s CROSS JOIN bounds b LEFT JOIN LATERAL (
+          SELECT EXISTS(SELECT 1 FROM qc_transcripts t WHERE t.session_id=s.id) AS has_transcript,
+            EXISTS(SELECT 1 FROM qc_analysis_results a WHERE a.session_id=s.id) AS has_score
+        ) f ON TRUE WHERE s.started_at>=b.start_at AND s.started_at<b.end_at GROUP BY s.shop_id
+      ), pending AS (
+        SELECT s.shop_id,COUNT(*) FILTER(WHERE j.stage='transcription')::int AS transcription,
+          COUNT(*) FILTER(WHERE j.stage='analysis')::int AS analysis,MIN(j.created_at) AS oldest
+        FROM qc_processing_jobs j JOIN qc_sessions s ON s.id=j.session_id WHERE j.status IN ('queued','running') GROUP BY s.shop_id
+      ), shops AS (
+        SELECT shop_id FROM audio_qc_policies UNION SELECT shop_id FROM users WHERE role='store_tablet' AND shop_id IS NOT NULL
+        UNION SELECT shop_id FROM recordings UNION SELECT shop_id FROM processing UNION SELECT shop_id FROM pending
+      )
+      SELECT b.date::text AS date,NOW() AS checked_at,n.paused_at,n.retry_at,n.probe_job_id IS NOT NULL AS probe_in_flight,
+        shop.shop_id,COALESCE(p.enabled,FALSE) AS enabled,p.mode,h.last_seen_at,COALESCE(h.online_count,0) AS online_count,
+        COALESCE(h.queue_size,0) AS device_queue,COALESCE(h.is_recording,FALSE) AS recording_now,h.last_upload_at,
+        recent.started_at AS last_received_at,COALESCE(r.count,0) AS recordings,COALESCE(r.no_session,0) AS no_session,
+        COALESCE(a.received,0) AS received,COALESCE(a.transcribed,0) AS transcribed,
+        COALESCE(a.transcription_failed,0) AS transcription_failed,COALESCE(a.analysis_failed,0) AS analysis_failed,
+        COALESCE(a.insufficient_data,0) AS insufficient_data,COALESCE(a.included_in_dialog,0) AS included_in_dialog,
+        COALESCE(a.scored,0) AS scored,COALESCE(q.transcription,0) AS transcription_pending,
+        COALESCE(q.analysis,0) AS analysis_pending,q.oldest AS oldest_pending_at
+      FROM bounds b CROSS JOIN qc_nexara_pause n LEFT JOIN shops shop ON TRUE
+      LEFT JOIN audio_qc_policies p ON p.shop_id=shop.shop_id
+      LEFT JOIN recordings r ON r.shop_id=shop.shop_id LEFT JOIN processing a ON a.shop_id=shop.shop_id
+      LEFT JOIN pending q ON q.shop_id=shop.shop_id
+      LEFT JOIN LATERAL (SELECT started_at FROM qc_sessions WHERE shop_id=shop.shop_id ORDER BY started_at DESC LIMIT 1) recent ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT MAX(last_seen_at) AS last_seen_at,MAX(last_upload_at) AS last_upload_at,
+          COUNT(*) FILTER(WHERE last_seen_at>=NOW()-INTERVAL '90 seconds')::int AS online_count,
+          SUM(queue_size) FILTER(WHERE last_seen_at>=NOW()-INTERVAL '90 seconds')::int AS queue_size,
+          BOOL_OR(is_recording AND last_seen_at>=NOW()-INTERVAL '90 seconds') AS is_recording
+        FROM audio_qc_device_heartbeats WHERE shop_id=shop.shop_id
+      ) h ON TRUE ORDER BY shop.shop_id`, [day]);
+    const snapshot = result.rows[0];
+    return { day: snapshot.date, timezone: 'Europe/Moscow', checkedAt: iso(snapshot.checked_at),
+      nexara: { pausedAt: snapshot.paused_at ? iso(snapshot.paused_at) : null, retryAt: snapshot.retry_at ? iso(snapshot.retry_at) : null,
+        probeInFlight: snapshot.probe_in_flight },
+      shops: result.rows.filter((row: Row) => row.shop_id !== null).map((row: Row) => ({ shopId: row.shop_id, recordingEnabled: row.enabled, mode: row.mode,
+        onlineDevices: row.online_count, lastHeartbeatAt: row.last_seen_at ? iso(row.last_seen_at) : null,
+        localQueue: row.device_queue, recordingNow: row.recording_now,
+        lastUploadAt: row.last_upload_at ? iso(row.last_upload_at) : null,
+        lastReceivedAt: row.last_received_at ? iso(row.last_received_at) : null,
+        recordings: row.recordings, withoutSession: row.no_session, received: row.received, transcribed: row.transcribed,
+        transcriptionFailed: row.transcription_failed, analysisFailed: row.analysis_failed,
+        insufficientData: row.insufficient_data, includedInDialog: row.included_in_dialog, scored: row.scored,
+        transcriptionPending: row.transcription_pending, analysisPending: row.analysis_pending,
+        oldestPendingAt: row.oldest_pending_at ? iso(row.oldest_pending_at) : null,
+      })) };
+  }
+
   async analytics(user: SessionUser, kind: 'overview' | 'trends' | 'criteria' | 'sellers' | 'shops', filter: QcFilters = {}) {
     const { params, where } = this.filters(user, filter, true);
     const base = `FROM qc_sessions s ${latestJoin} ${where}`;
-    const metrics = `COUNT(*)::int AS "totalDialogs",COUNT(a.id)::int AS "processedDialogs",AVG(a.overall_score) AS "averageScore",
+    const metrics = `COUNT(*) FILTER(WHERE s.analysis_disposition IS DISTINCT FROM 'included_in_dialog')::int AS "totalDialogs",
+      COUNT(*) FILTER(WHERE s.analysis_disposition='insufficient_data')::int AS "insufficientData",
+      COUNT(a.id)::int AS "processedDialogs",AVG(a.overall_score) AS "averageScore",
       COUNT(*) FILTER(WHERE a.quality_class='good')::int AS good,COUNT(*) FILTER(WHERE a.quality_class='neutral')::int AS neutral,
       COUNT(*) FILTER(WHERE a.quality_class='bad')::int AS bad,
       COUNT(*) FILTER(WHERE a.has_conflict)::int AS conflicts,COUNT(*) FILTER(WHERE a.has_complaint)::int AS complaints,

@@ -78,6 +78,16 @@ export const registerQualityControlRoutes = (app: Express, options: {
   const handle = (fn: (req: Request, res: Response) => Promise<unknown>): RequestHandler => async (req, res) => {
     try { await fn(req, res); } catch (error) { handleQualityControlError(error, res); }
   };
+  const analysisUnavailable = async (viewer: ReturnType<typeof user>, sessionId: string): Promise<never> => {
+    const { analysisDisposition } = await service.getStatus(viewer, sessionId);
+    if (analysisDisposition === 'insufficient_data') {
+      throw new QcError('QC_INSUFFICIENT_DATA', 'Недостаточно данных для оценки разговора.', 404);
+    }
+    if (analysisDisposition === 'included_in_dialog') {
+      throw new QcError('QC_DIALOG_MEMBER', 'Этот фрагмент учтён в оценке первой записи разговора.', 404);
+    }
+    throw new QcError('ANALYSIS_NOT_READY', 'Analysis is not available yet.', 404);
+  };
 
   app.post(`${base}/sessions`, auth, guard, handle(async (req, res) => {
     const input = createSchema.parse(req.body);
@@ -168,13 +178,13 @@ export const registerQualityControlRoutes = (app: Express, options: {
   app.get(`${base}/sessions/:id/analysis`, auth, guard, handle(async (req, res) => {
     const query = z.object({ history: z.enum(['true', 'false']).optional() }).strict().parse(req.query);
     const analysis = await service.getAnalysis(user(req), id(req), query.history === 'true');
-    if (!analysis) throw new QcError('ANALYSIS_NOT_READY', 'Analysis is not available yet.', 404);
+    if (!analysis) await analysisUnavailable(user(req), id(req));
     res.json(query.history === 'true' ? { analyses: analysis } : { analysis });
   }));
   for (const projection of ['scorecard', 'recommendations'] as const) {
     app.get(`${base}/sessions/:id/${projection}`, auth, guard, handle(async (req, res) => {
       const result = await service.getAnalysis(user(req), id(req));
-      if (!result || Array.isArray(result)) throw new QcError('ANALYSIS_NOT_READY', 'Analysis is not available yet.', 404);
+      if (!result || Array.isArray(result)) return analysisUnavailable(user(req), id(req));
       const structured = result.structuredResult;
       res.json(projection === 'recommendations'
         ? { recommendations: structured.recommendations }
@@ -186,4 +196,8 @@ export const registerQualityControlRoutes = (app: Express, options: {
       res.json(await service.analytics(user(req), kind, filtersSchema.parse(req.query)));
     }));
   }
+  app.get(`${base}/operations`, auth, guard, requireRole('manager'), handle(async (req, res) => {
+    const { day } = z.object({ day: z.iso.date().optional() }).strict().parse(req.query);
+    res.json(await service.operations(day));
+  }));
 };

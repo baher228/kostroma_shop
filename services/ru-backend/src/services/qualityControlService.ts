@@ -6,7 +6,7 @@ import { CreateSessionInput, QcError, QcFilters, QcMedia, QcStorage } from '../q
 export type QcUpload = { originalname: string; mimetype: string; buffer: Buffer; size: number };
 export type QualityControlData = Pick<QualityControlRepository,
   'createSession' | 'getSession' | 'listSessions' | 'attachAudio' | 'ensureInitialTranscription' | 'enqueue' | 'getStatus' |
-  'getTranscript' | 'getAnalysis' | 'getAudioInfo' | 'setAudioPinned' | 'analytics'>;
+  'getTranscript' | 'getAnalysis' | 'getAudioInfo' | 'setAudioPinned' | 'analytics' | 'operations'>;
 
 const formats: Record<string, { extension: string; mime: string; valid: (buffer: Buffer) => boolean }> = {
   wav: { extension: 'wav', mime: 'audio/wav', valid: b => b.length > 44 && b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WAVE' },
@@ -94,4 +94,5 @@ export class QualityControlService {
   analytics(user: SessionUser, kind: 'overview' | 'trends' | 'criteria' | 'sellers' | 'shops', filters: QcFilters) {
     return this.repository.analytics(user, kind, filters);
   }
+  operations(day?: string) { return this.repository.operations(day); }
 }

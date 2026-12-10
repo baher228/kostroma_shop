@@ -1,6 +1,7 @@
 import { qcConfig } from './config';
 import { GigaChatAnalysisProvider, NexaraSttProvider } from './providers';
 import { MinioQcStorage } from './storage';
+import { assembleDialog, hasUsableSpeech, isScorableDialog } from './dialog';
 import { LlmAnalysisProvider, QcError, QcStorage, SttProvider } from './types';
 import { QualityControlRepository } from '../repositories/qualityControlRepository';
 
@@ -14,6 +15,8 @@ export type QualityControlWorkerOptions = {
   leaseMs: number;
   pollIntervalMs: number;
   contextWaitMs?: number;
+  scoreWholeDialogs?: boolean;
+  nexaraBalanceCooldownMs?: number;
 };
 
 const normalizeProcessingError = (error: unknown): QcError => {
@@ -46,17 +49,50 @@ export class QualityControlWorker {
       } else {
         if (!job.transcriptId) throw new QcError('PROCESSING_INTERNAL_ERROR', 'Analysis job has no transcript.', 500);
         const transcript = await this.options.repository.readTranscript(job.transcriptId);
-        const { context, waiting } = await this.options.repository.readDialogContext(job.sessionId);
+        const { context, waiting, currentStart, nextPiece } = await this.options.repository.readDialogContext(job.sessionId);
         const remaining = (this.options.contextWaitMs ?? 0) - (Date.now() - new Date(job.createdAt).getTime());
         if (waiting && remaining > 0) {
           await this.options.repository.deferAnalysisForContext(job, Math.min(10000, remaining));
           return true;
         }
-        const result = await this.options.analysis.analyzeDialog(transcript, context);
-        await this.options.repository.completeAnalysis(job, result);
+        if (this.options.scoreWholeDialogs) {
+          const previousMembers = await this.options.repository.readDialogMembers(job.sessionId);
+          const pieces = [{ transcript, startedAt: currentStart, transcriptId: job.transcriptId }, ...previousMembers];
+          let assembly = assembleDialog(pieces);
+          if (!hasUsableSpeech(assembly.transcript)) {
+            await this.options.repository.completeUnscoredAnalysis(job, 'short_or_unreliable');
+            return true;
+          }
+          let following = previousMembers.length
+            ? await this.options.repository.readDialogContext(pieces[pieces.length - 1].transcript.sessionId)
+            : { context, nextPiece };
+          let result = await this.options.analysis.analyzeDialog(assembly.transcript, { previous: context.previous, next: following.context.next });
+          while (!previousMembers.length && pieces.length < 3 && result.analysis.boundaries.end === 'continues_next' &&
+            result.analysis.boundaries.confidence !== 'low' && following.nextPiece && hasUsableSpeech(following.nextPiece.transcript)) {
+            pieces.push(following.nextPiece);
+            assembly = assembleDialog(pieces);
+            following = await this.options.repository.readDialogContext(following.nextPiece.transcript.sessionId);
+            result = await this.options.analysis.analyzeDialog(assembly.transcript, { previous: context.previous, next: following.context.next });
+          }
+          if (!isScorableDialog(result)) {
+            await this.options.repository.completeUnscoredAnalysis(job, 'incomplete_or_unconfirmed');
+          } else if (!await this.options.repository.completeAnalysis(job, result, assembly)) {
+            await this.options.repository.completeUnscoredAnalysis(job, 'neighbor_already_processed');
+          }
+        } else {
+          const result = await this.options.analysis.analyzeDialog(transcript, context);
+          await this.options.repository.completeAnalysis(job, result);
+        }
       }
     } catch (error) {
       const safe = normalizeProcessingError(error);
+      if (job.stage === 'transcription' && safe.code === 'NEXARA_BALANCE_ERROR') {
+        const cooldownMs = this.options.nexaraBalanceCooldownMs ?? 900_000;
+        if (await this.options.repository.deferTranscriptionForBalance(job, cooldownMs)) {
+          console.warn(`QC transcription paused code=NEXARA_BALANCE_ERROR probeInMs=${cooldownMs}`);
+        }
+        return true;
+      }
       await this.options.repository.failJob(job, safe, this.options.maxAttempts, this.options.retryBaseMs);
       // Log only identifiers, stage and normalized code. Provider payloads,
       // transcripts, credentials and raw exception messages are intentionally omitted.
@@ -123,11 +159,13 @@ export const createQualityControlWorker = () => {
       caBundlePath: qcConfig.gigachatCaBundlePath || undefined,
       maxTranscriptChars: qcConfig.gigachatMaxTranscriptChars,
       maxTokens: qcConfig.gigachatMaxTokens,
+      requireClaimEvidence: qcConfig.scoreWholeDialogs,
     }),
     maxAttempts: qcConfig.maxAttempts,
     retryBaseMs: qcConfig.retryBaseMs,
     leaseMs: qcConfig.leaseMs,
     pollIntervalMs: qcConfig.pollIntervalMs,
     contextWaitMs: 360000,
+    scoreWholeDialogs: qcConfig.scoreWholeDialogs,
   });
 };

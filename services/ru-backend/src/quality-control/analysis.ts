@@ -61,6 +61,11 @@ export const dialogAnalysisSchema = z.strictObject({
 
 export type DialogAnalysis = z.infer<typeof dialogAnalysisSchema>;
 export const dialogAnalysisJsonSchema = z.toJSONSchema(dialogAnalysisSchema, { target: 'draft-7' });
+const claimKeys = Object.keys(dialogAnalysisSchema.shape.dialog.shape) as Array<keyof DialogAnalysis['dialog']>;
+const claimEvidenceSchema = z.strictObject(Object.fromEntries(claimKeys.map(key => [key, z.array(evidenceSchema).max(3)])) as
+  Record<keyof DialogAnalysis['dialog'], z.ZodArray<typeof evidenceSchema>>);
+const evidencedAnalysisSchema = dialogAnalysisSchema.extend({ claimEvidence: claimEvidenceSchema });
+export const evidencedAnalysisJsonSchema = z.toJSONSchema(evidencedAnalysisSchema, { target: 'draft-7' });
 export const DEFAULT_QUALITY_THRESHOLDS: Readonly<{ good: number; neutral: number }> = Object.freeze({ good: 80, neutral: 60 });
 
 export function classifyQuality(score: number, thresholds = DEFAULT_QUALITY_THRESHOLDS): QualityClass {
@@ -106,7 +111,29 @@ function trimAddedOuterQuotes(value: string): string {
   return result;
 }
 
-export function validateAnalysis(value: unknown, transcript?: DialogTranscript, context?: DialogContext): DialogAnalysis {
+const hasEvidence = (evidence: z.infer<typeof evidenceSchema>, transcript: DialogTranscript) => {
+  const segment = transcript.segments[evidence.segmentIndex];
+  const quote = normalizeEvidence(trimAddedOuterQuotes(evidence.quote));
+  return Boolean(segment && quote && normalizeEvidence(segment.text).includes(quote));
+};
+
+export function validateEvidencedAnalysis(value: unknown, transcript: DialogTranscript, context: DialogContext) {
+  const parsed = evidencedAnalysisSchema.safeParse(value);
+  if (!parsed.success) throw new QcError('ANALYSIS_SCHEMA_INVALID', 'The analysis did not match the required response schema.', 502, true);
+  const { claimEvidence, ...analysis } = parsed.data;
+  for (const key of claimKeys) {
+    claimEvidence[key] = analysis.dialog[key] ? claimEvidence[key].filter(evidence => hasEvidence(evidence, transcript)) : [];
+    if (!claimEvidence[key].length) analysis.dialog[key] = false;
+  }
+  for (const field of ['problems', 'violations'] as const) {
+    analysis[field] = analysis[field].map(finding => ({ ...finding,
+      evidence: finding.evidence.filter(evidence => hasEvidence(evidence, transcript)),
+    })).filter(finding => finding.evidence.length > 0);
+  }
+  return { analysis: validateAnalysis(analysis, transcript, context, true), claimEvidence };
+}
+
+export function validateAnalysis(value: unknown, transcript?: DialogTranscript, context?: DialogContext, allowUnscorable = false): DialogAnalysis {
   const parsed = dialogAnalysisSchema.safeParse(value);
   if (!parsed.success) throw new QcError('ANALYSIS_SCHEMA_INVALID', 'The analysis did not match the required response schema.', 502, true);
   const analysis = parsed.data;
@@ -131,13 +158,15 @@ export function validateAnalysis(value: unknown, transcript?: DialogTranscript, 
   if (transcript) {
     for (const finding of [...analysis.problems, ...analysis.violations]) {
       for (const evidence of finding.evidence) {
-        const segment = transcript.segments[evidence.segmentIndex];
-        const quote = normalizeEvidence(trimAddedOuterQuotes(evidence.quote));
-        if (!segment || !quote || !normalizeEvidence(segment.text).includes(quote)) {
+        if (!hasEvidence(evidence, transcript)) {
           throw new QcError('ANALYSIS_EVIDENCE_INVALID', 'The analysis contains evidence absent from its referenced transcript segment.', 502, true);
         }
       }
     }
+  }
+  if (allowUnscorable && Object.values(analysis.quality.criteria).every(criterion => criterion.status === 'not_applicable' && criterion.score === 0)) {
+    analysis.quality.overallScore = 0;
+    return analysis;
   }
   try { analysis.quality.overallScore = calculateOverallScore(analysis.quality.criteria); }
   catch { throw new QcError('ANALYSIS_SCORE_INVALID', 'The analysis contains inconsistent criterion scores.', 502, true); }

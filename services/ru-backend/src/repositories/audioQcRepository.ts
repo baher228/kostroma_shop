@@ -528,7 +528,7 @@ export const listAudioQcRecordings = async (
         LEFT JOIN LATERAL (
           SELECT ar.id, ar.version, ar.overall_score, ar.quality_class, ar.analyzed_at
           FROM qc_analysis_results ar
-          WHERE ar.session_id = q.id
+          WHERE ar.session_id = q.id AND q.analysis_disposition IS DISTINCT FROM 'insufficient_data'
           ORDER BY ar.version DESC
           LIMIT 1
         ) a ON TRUE

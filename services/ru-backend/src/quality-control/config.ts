@@ -27,6 +27,7 @@ const integer = (name: string, fallback: number, min = 1, max = 2_147_483_647): 
 export const qcConfig = {
   enabled: boolean('QC_ENABLED', false),
   workerEnabled: boolean('QC_WORKER_ENABLED', true),
+  scoreWholeDialogs: boolean('QC_SCORE_WHOLE_DIALOGS', true),
   pollIntervalMs: integer('QC_POLL_INTERVAL_MS', 2000),
   maxAttempts: integer('QC_MAX_ATTEMPTS', 3, 1, 10),
   retryBaseMs: integer('QC_RETRY_BASE_MS', 5000),
@@ -88,7 +89,8 @@ export const validateQcConfig = () => {
     }
   }
   if (qcConfig.qualityGoodThreshold <= qcConfig.qualityNeutralThreshold) throw new Error('Invalid QC quality thresholds');
-  if (qcConfig.workerEnabled && qcConfig.leaseMs <= Math.max(qcConfig.nexaraTimeoutMs, qcConfig.gigachatTimeoutMs) + qcConfig.storageTimeoutMs + 30_000) {
+  const analysisTimeout = qcConfig.gigachatTimeoutMs * (qcConfig.scoreWholeDialogs ? 3 : 1);
+  if (qcConfig.workerEnabled && qcConfig.leaseMs <= Math.max(qcConfig.nexaraTimeoutMs, analysisTimeout) + qcConfig.storageTimeoutMs + 30_000) {
     throw new Error('QC_JOB_LEASE_MS must exceed provider + storage timeout with a 30 second margin');
   }
 };

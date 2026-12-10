@@ -3,12 +3,12 @@ import { Agent } from 'node:https';
 import { rootCertificates } from 'node:tls';
 import GigaChat, { type GigaChatClientConfig } from 'gigachat';
 import { z } from 'zod';
-import { ANALYSIS_SCHEMA_VERSION, SCORECARD_VERSION, dialogAnalysisJsonSchema, validateAnalysis } from './analysis';
+import { ANALYSIS_SCHEMA_VERSION, SCORECARD_VERSION, dialogAnalysisJsonSchema, evidencedAnalysisJsonSchema, validateAnalysis, validateEvidencedAnalysis } from './analysis';
 import { DIALOG_ANALYSIS_PROMPT, PROMPT_VERSION } from './prompts/dialog-analysis';
 import { QcError, type AnalysisResult, type DialogContext, type DialogNeighbor, type DialogTranscript, type LlmAnalysisProvider, type SttProvider, type SttResult, type TranscriptSegment } from './types';
 
 export type NexaraConfig = { apiKey?: string; baseUrl?: string; model?: string; language?: string; timeoutMs?: number; diarization?: boolean; maxResponseBytes?: number };
-export type GigaChatConfig = { credentials?: string; scope?: string; baseUrl?: string; authUrl?: string; model?: string; timeoutMs?: number; caBundlePath?: string; maxTranscriptChars?: number; maxTokens?: number };
+export type GigaChatConfig = { credentials?: string; scope?: string; baseUrl?: string; authUrl?: string; model?: string; timeoutMs?: number; caBundlePath?: string; maxTranscriptChars?: number; maxTokens?: number; requireClaimEvidence?: boolean };
 export type GigaChatClient = { chat(payload: Record<string, unknown>): Promise<unknown> };
 export type GigaChatClientFactory = (config: GigaChatClientConfig) => GigaChatClient;
 
@@ -204,12 +204,17 @@ export class GigaChatAnalysisProvider implements LlmAnalysisProvider {
     try {
       const response = await this.getClient().chat({
         model: this.config.model ?? 'GigaChat-3-Pro',
-        messages: [{ role: 'system', content: DIALOG_ANALYSIS_PROMPT }, { role: 'user', content }],
+        messages: [{ role: 'system', content: this.config.requireClaimEvidence ? `${DIALOG_ANALYSIS_PROMPT}
+segments могут включать проверяемые части одного разговора. Префикс говорящего указывает файл, а не его роль.
+Если в segments несколько разных клиентов или нет подтверждённого разговора продавца с клиентом, выставь границы unknown и критерии not_applicable.
+Для каждого истинного флага dialog приведи дословное подтверждение из segments в одноимённом массиве claimEvidence.
+При отсутствии прямого подтверждения верни false и пустой массив. Оцени только один разговор, контекст не служит доказательством.`
+          : DIALOG_ANALYSIS_PROMPT }, { role: 'user', content }],
         temperature: 0.1,
         max_tokens: this.config.maxTokens ?? 4096,
         // Official v1 contract uses schema directly, not OpenAI's json_schema envelope.
         // https://developers.sber.ru/docs/ru/gigachat/guides/structured-output
-        response_format: { type: 'json_schema', schema: dialogAnalysisJsonSchema, strict: true },
+        response_format: { type: 'json_schema', schema: this.config.requireClaimEvidence ? evidencedAnalysisJsonSchema : dialogAnalysisJsonSchema, strict: true },
       });
       const parsed = gigachatResponseSchema.safeParse(response);
       if (!parsed.success) throw new QcError('GIGACHAT_RESPONSE_INVALID', 'GigaChat returned an invalid response.', 502, true);
@@ -218,13 +223,15 @@ export class GigaChatAnalysisProvider implements LlmAnalysisProvider {
       let data: unknown;
       try { data = JSON.parse(choice.message.content); }
       catch { throw new QcError('GIGACHAT_JSON_INVALID', 'GigaChat returned invalid structured JSON.', 502, true); }
-      const analysis = validateAnalysis(data, transcript, projectedContext ?? { previous: null, next: null });
+      const currentContext = projectedContext ?? { previous: null, next: null };
+      const result = this.config.requireClaimEvidence ? validateEvidencedAnalysis(data, transcript, currentContext)
+        : { analysis: validateAnalysis(data, transcript, currentContext) };
       const usage = parsed.data.usage;
       return {
-        analysis,
+        ...result,
         metadata: { provider: 'gigachat', model: parsed.data.model ?? this.config.model ?? 'GigaChat-3-Pro', latencyMs: Date.now() - started,
           inputTokens: usage?.prompt_tokens, outputTokens: usage?.completion_tokens, totalTokens: usage?.total_tokens },
-        promptVersion: PROMPT_VERSION, scorecardVersion: SCORECARD_VERSION, schemaVersion: ANALYSIS_SCHEMA_VERSION,
+        promptVersion: this.config.requireClaimEvidence ? '1.3' : PROMPT_VERSION, scorecardVersion: SCORECARD_VERSION, schemaVersion: ANALYSIS_SCHEMA_VERSION,
       };
     } catch (error) { throw safeProviderError(error, 'GIGACHAT'); }
   }

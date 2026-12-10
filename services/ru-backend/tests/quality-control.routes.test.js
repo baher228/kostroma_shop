@@ -37,6 +37,7 @@ async function withApp(user, enabled, callback) {
     async downloadAudio() { return { media: { mimeType: 'audio/wav' }, audio: Buffer.from('audio') }; },
     async setAudioPinned(_user, id, pinned) { calls.push(['pin', id, pinned]); return { mimeType: 'audio/wav', size: 64, duration: 1, retentionClass: pinned ? 'pinned' : 'standard', retentionReason: 'Policy.', expiresAt: null, pinnedAt: pinned ? '2026-08-01T00:00:00Z' : null, deletedAt: null }; },
     async analytics(_user, kind, filters) { calls.push(['analytics', kind, filters]); return { kind }; },
+    async operations(day) { return { day, shops: [] }; },
   };
   const app = express();
   app.use(express.json());
@@ -87,6 +88,10 @@ test('QC HTTP routes expose async session/audio/status/result/analytics contract
     assert.equal(analyticsCall[1], 'trends');
     assert.equal(analyticsCall[2].from, '2026-08-01T00:00:00.000Z');
     assert.equal(analyticsCall[2].to, '2026-08-02T00:00:00.000Z');
+    const operations = await fetch(`${base}/api/quality-control/operations?day=2026-12-05`);
+    assert.equal(operations.status, 200);
+    assert.deepEqual(await operations.json(), { day: '2026-12-05', shops: [] });
+    assert.equal((await fetch(`${base}/api/quality-control/operations?day=2026-02-31`)).status, 400);
 
     const missingKey = await fetch(`${base}/api/quality-control/sessions/qc_test/reanalyze`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     assert.equal(missingKey.status, 400);
@@ -99,6 +104,7 @@ test('QC HTTP routes expose async session/audio/status/result/analytics contract
 test('QC HTTP routes enforce role gates, feature flag and bounded validation', async () => {
   await withApp(worker, true, async base => {
     assert.equal((await fetch(`${base}/api/quality-control/analytics/overview`)).status, 403);
+    assert.equal((await fetch(`${base}/api/quality-control/operations`)).status, 403);
     assert.equal((await fetch(`${base}/api/quality-control/sessions/qc_test/reanalyze`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'v2' }, body: '{}' })).status, 403);
     assert.equal((await fetch(`${base}/api/quality-control/sessions/qc_test/audio-info`)).status, 403);
     assert.equal((await fetch(`${base}/api/quality-control/sessions/qc_test/audio`)).status, 403);

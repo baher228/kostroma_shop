@@ -39,6 +39,7 @@ export interface SttProvider {
 export type AnalysisResult = {
   analysis: DialogAnalysis; metadata: ProviderMetadata;
   promptVersion: string; scorecardVersion: string; schemaVersion: string;
+  claimEvidence?: Partial<Record<keyof DialogAnalysis['dialog'], Array<{ segmentIndex: number; quote: string }>>>;
 };
 export interface LlmAnalysisProvider { analyzeDialog(transcript: DialogTranscript, context?: DialogContext): Promise<AnalysisResult> }
 export interface QcStorage {

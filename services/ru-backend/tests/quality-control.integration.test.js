@@ -23,11 +23,11 @@ test('all Russia migrations apply and the existing migration runner is repeatabl
   const first = await db.query('SELECT name FROM schema_migrations ORDER BY name');
   const migrationCount = readdirSync(path.resolve(__dirname, '../migrations')).filter(name => name.endsWith('.sql')).length;
   assert.equal(first.rows.length, migrationCount);
-  assert.equal(first.rows.at(-1).name, '020_push_token_local_reminders.sql');
+  assert.equal(first.rows.at(-1).name, '021_qc_reliable_pipeline.sql');
   await migrate();
   assert.deepEqual((await db.query('SELECT name FROM schema_migrations ORDER BY name')).rows, first.rows);
   const tables = await db.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename LIKE 'qc_%'");
-  assert.equal(tables.rows.length, 7);
+  assert.equal(tables.rows.length, 9);
   assert.ok((await db.query("SELECT id FROM users WHERE role = 'worker'")).rows.length);
 });
 
@@ -489,4 +489,119 @@ test('QC waits for neighbor STT without spending retries, fences stale workers a
   const result=await repository.getAnalysis(manager,current.id);
   assert.equal(result.structuredResult.boundaries.confidence,'low');
   assert.equal(result.structuredResult.quality.criteria.closing.status,'not_applicable');
+});
+
+test('a balance failure pauses new transcription, retains queued audio and lets one probe reopen the queue', async () => {
+  const repository = new QualityControlRepository(db);
+  const service = new QualityControlService(repository, { bucket: 'qc-test', async put() {} }, 1024 * 1024);
+  const buffer = wav();
+  const sessions = [];
+  for (const index of [1, 2]) {
+    const session = await repository.createSession(manager, { shopId: 'shop_main', startedAt: `2027-04-01T10:0${index}:00Z` });
+    sessions.push(session);
+    await service.uploadAudio(manager, session.id, { originalname: 'test.wav', mimetype: 'audio/wav', buffer, size: buffer.length });
+  }
+  const worker = new QualityControlWorker({ repository, storage: { async get() { return buffer; } },
+    stt: { async transcribe() { throw new QcError('NEXARA_BALANCE_ERROR', 'provider balance'); } }, analysis: {},
+    maxAttempts: 1, retryBaseMs: 1, leaseMs: 60_000, pollIntervalMs: 50 });
+  assert.equal(await worker.runOnce(), true);
+  const statuses = await Promise.all(sessions.map(session => repository.getStatus(manager, session.id)));
+  assert.equal(statuses.filter(status => status.latestJob.errorCode === 'NEXARA_BALANCE_ERROR').length, 1);
+  assert.ok(statuses.every(status => status.status === 'queued' && status.latestJob.attempt === 0));
+  assert.equal(await new QualityControlRepository(db).claimJob(1, 60_000), null);
+  await db.query(`UPDATE qc_media SET expires_at=NOW()-INTERVAL '1 hour' WHERE session_id=ANY($1::text[])`, [sessions.map(s => s.id)]);
+  const expired = await repository.claimExpiredMedia(100);
+  assert.ok(expired.every(({ media }) => !sessions.some(session => session.id === media.sessionId)));
+  for (const item of expired) await repository.releaseMediaDeleteClaim(item.media.id, item.claimToken);
+
+  await db.query("UPDATE qc_nexara_pause SET retry_at=NOW()-INTERVAL '1 second'");
+  const probes = (await Promise.all([repository.claimJob(1, 60_000), new QualityControlRepository(db).claimJob(1, 60_000)])).filter(Boolean);
+  assert.equal(probes.length, 1);
+  const [probe] = probes;
+  assert.equal(await repository.completeTranscription(probe, await repository.getMedia(probe.sessionId), {
+    transcript: { sessionId: probe.sessionId, language: 'ru', duration: 10, segments: [{ start: 0, end: 3, speaker: '0', text: 'Тест восстановления' }] },
+    metadata: { provider: 'nexara', model: 'test' },
+  }), true);
+  assert.equal((await repository.operations('2027-04-01')).nexara.pausedAt, null);
+  const resumed = await repository.claimJob(1, 60_000);
+  assert.equal(resumed.stage, 'transcription');
+  assert.notEqual(resumed.sessionId, probe.sessionId);
+  await db.query('DELETE FROM qc_sessions WHERE id=ANY($1::text[])', [sessions.map(s => s.id)]);
+});
+
+test('joined source recordings produce one score and preserve original evidence timestamps', async () => {
+  const repository = new QualityControlRepository(db);
+  const first = await contextRecording('whole-first', '2027-05-01T21:00:30Z', '2027-05-01T21:00:59Z', { device: 'whole-tablet' });
+  const second = await contextRecording('whole-second', '2027-05-01T21:00:56Z', '2027-05-01T21:01:20Z', { device: 'whole-tablet' });
+  await db.query(`UPDATE qc_transcript_segments SET start_time=0,end_time=2,text='Здравствуйте, посоветуйте что-нибудь к чаю.'
+    WHERE transcript_id='transcript-whole-first'`);
+  await db.query(`UPDATE qc_transcript_segments SET start_time=3,end_time=8,text='Возьмите пирог, пожалуйста. Спасибо за покупку.'
+    WHERE transcript_id='transcript-whole-second'`);
+  await db.query(`INSERT INTO qc_transcript_segments(id,transcript_id,position,speaker,text,start_time,end_time) VALUES
+    ('overlap-a','transcript-whole-first',1,'0','С ягодами?',26,28),('overlap-b','transcript-whole-second',1,'1','С ягодами?',0,2)`);
+  await repository.enqueue(manager, first.id, true, 'whole-first');
+  await repository.enqueue(manager, second.id, true, 'whole-second');
+  await db.query(`UPDATE qc_processing_jobs SET available_at=NOW()-INTERVAL '1 second' WHERE session_id=$1`, [first.id]);
+  let calls = 0;
+  const worker = new QualityControlWorker({ repository, storage: {}, stt: {}, scoreWholeDialogs: true,
+    analysis: { async analyzeDialog(transcript) {
+      calls++;
+      const analysis = makeAnalysis(8);
+      analysis.dialog.saleIntentDetected = true;
+      if (transcript.segments.length === 2) analysis.boundaries.end = 'continues_next';
+      else {
+        assert.equal(transcript.segments.length, 3);
+        analysis.problems = [{ type: 'example', severity: 'low', description: 'Проверка ссылки.',
+          evidence: [{ segmentIndex: 2, quote: 'Возьмите пирог' }] }];
+      }
+      return { analysis, metadata: { provider: 'test', model: 'test' }, promptVersion: '1.3', scorecardVersion: '1.0', schemaVersion: '1.2' };
+    } }, maxAttempts: 1, retryBaseMs: 1, leaseMs: 60_000, pollIntervalMs: 50 });
+  assert.equal(await worker.runOnce(), true);
+  const analysis = await repository.getAnalysis(manager, first.id);
+  assert.equal(calls, 2);
+  assert.equal(analysis.overallScore, 80);
+  assert.deepEqual(analysis.dialog.sessionIds, [first.id, second.id]);
+  assert.deepEqual(analysis.structuredResult.problems[0].evidence, [], 'legacy transcript seek must stay inside the current audio');
+  assert.deepEqual(analysis.dialog.evidence[0].evidence, [{ quote: 'Возьмите пирог', sessionId: second.id, segmentIndex: 0, start: 3, end: 8 }]);
+  assert.equal((await repository.getStatus(manager, second.id)).dialogSessionId, first.id);
+  assert.equal(await repository.getAnalysis(manager, second.id), null);
+  await assert.rejects(repository.enqueue(manager, second.id, true, 'duplicate-score'), { code: 'QC_DIALOG_MEMBER' });
+  const overview = await repository.analytics(manager, 'overview', { from: '2027-05-01T20:00:00Z', to: '2027-05-02T00:00:00Z' });
+  assert.equal(overview.processedDialogs, 1);
+  assert.equal(overview.totalDialogs, 1);
+  await repository.enqueue(manager, first.id, true, 'whole-first-v2');
+  await worker.runOnce();
+  assert.equal((await repository.getAnalysis(manager, first.id)).version, 2);
+  assert.equal((await repository.operations('2027-05-01')).shops.find(shop => shop.shopId === 'shop_main')?.received ?? 0, 0);
+  const report = await repository.operations('2027-05-02');
+  const shop = report.shops.find(shop => shop.shopId === 'shop_main');
+  assert.equal(shop.received, 2);
+  assert.equal(shop.scored, 1);
+  assert.equal(shop.includedInDialog, 1);
+  assert.ok(report.shops.some(shop => shop.shopId === 'pause-custom' && shop.received === 0));
+});
+
+test('short and incomplete transcripts finish without a score or invented result', async () => {
+  const repository = new QualityControlRepository(db);
+  const short = await contextRecording('short', '2027-06-01T10:00:00Z', '2027-06-01T10:00:20Z', { device: 'short-tablet' });
+  const partial = await contextRecording('partial', '2027-06-01T11:00:00Z', '2027-06-01T11:00:35Z', { device: 'partial-tablet' });
+  await db.query("UPDATE qc_transcript_segments SET text='Одну упаковку, если есть такая же, и ещё хлеб.' WHERE transcript_id='transcript-partial'");
+  await repository.enqueue(manager, short.id, true, 'short');
+  await repository.enqueue(manager, partial.id, true, 'partial');
+  let calls = 0;
+  const worker = new QualityControlWorker({ repository, storage: {}, stt: {}, scoreWholeDialogs: true,
+    analysis: { async analyzeDialog() {
+      calls++;
+      const analysis = makeAnalysis(8);
+      analysis.boundaries.end = 'unknown';
+      return { analysis, metadata: { provider: 'test', model: 'test' }, promptVersion: '1.3', scorecardVersion: '1.0', schemaVersion: '1.2' };
+    } }, maxAttempts: 1, retryBaseMs: 1, leaseMs: 60_000, pollIntervalMs: 50 });
+  await worker.runOnce(); await worker.runOnce();
+  assert.equal(calls, 1);
+  for (const session of [short, partial]) {
+    const status = await repository.getStatus(manager, session.id);
+    assert.equal(status.status, 'completed');
+    assert.equal(status.analysisDisposition, 'insufficient_data');
+    assert.equal(await repository.getAnalysis(manager, session.id), null);
+  }
 });

@@ -161,6 +161,28 @@ test('QC GigaChat rejects invalid JSON, schema violations and incomplete respons
   await assert.rejects(fakeGiga({ choices: [] }).analyzeDialog(transcript), { code: 'GIGACHAT_RESPONSE_INVALID' });
 });
 
+test('whole-dialog responses discard findings and claims that lack an exact source quote', async () => {
+  const analysis = validAnalysis();
+  analysis.dialog.hasComplaint = true;
+  analysis.dialog.purchaseCompleted = true;
+  analysis.violations = [{ type: 'conflict', severity: 'high', description: 'Unsubstantiated',
+    evidence: [{ segmentIndex: 1, quote: 'Придуманная реплика.' }] }];
+  analysis.claimEvidence = Object.fromEntries(Object.keys(analysis.dialog).map(key => [key, []]));
+  analysis.claimEvidence.hasComplaint.push({ segmentIndex: 1, quote: 'Хочу оформить возврат.' });
+  analysis.claimEvidence.purchaseCompleted.push({ segmentIndex: 0, quote: 'Оплачено картой.' });
+  const provider = new GigaChatAnalysisProvider({ credentials: 'test-auth', requireClaimEvidence: true },
+    () => ({ async chat(request) {
+      assert.ok(request.response_format.schema.properties.claimEvidence);
+      return completion(analysis);
+    } }));
+  const result = await provider.analyzeDialog(transcript);
+  assert.equal(result.promptVersion, '1.3');
+  assert.equal(result.analysis.dialog.hasComplaint, true);
+  assert.equal(result.analysis.dialog.purchaseCompleted, false);
+  assert.deepEqual(result.analysis.violations, []);
+  assert.deepEqual(result.claimEvidence.hasComplaint, [{ segmentIndex: 1, quote: 'Хочу оформить возврат.' }]);
+});
+
 test('QC GigaChat sanitizes timeout, rate-limit, auth and upstream failures', async () => {
   for (const [source, code, retryable] of [
     [{ code: 'ECONNABORTED' }, 'GIGACHAT_TIMEOUT', true],

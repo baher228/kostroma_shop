@@ -8,3 +8,4 @@ require('./audio.qc.test');
 require('./quality-control.providers.test');
 require('./quality-control.integration.test');
 require('./quality-control.routes.test');
+require('./regulations.integration.test');

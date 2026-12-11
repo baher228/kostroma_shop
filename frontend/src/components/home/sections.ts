@@ -9,6 +9,7 @@ export type HomeSectionKey =
   | 'deliveries'
   | 'fob'
   | 'tasks'
+  | 'regulations'
   | 'support'
   | 'audioQc'
   | 'users';
@@ -48,6 +49,7 @@ export const buildHomeGroups = ({ canManage, isWorker, isStoreTablet }: HomeRole
       title: 'Смена',
       sections: [
         { key: 'tasks', label: 'Задачи', icon: 'clipboardCheck' },
+        { key: 'regulations', label: 'Регламент', icon: 'list' },
         { key: 'support', label: 'Поддержка', icon: 'help' },
       ],
     },

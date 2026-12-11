@@ -20,6 +20,7 @@ import { DeliveriesPanel } from '../components/DeliveriesPanel';
 import { CreateProductPayload, StockValueKind, stockApi } from '../api/stock';
 import { OrdersPanel } from '../components/OrdersPanel';
 import { OrderSheetPanel } from '../components/OrderSheetPanel';
+import { RegulationsPanel } from '../components/RegulationsPanel';
 import { SupportPanel } from '../components/SupportPanel';
 import { TasksPanel } from '../components/TasksPanel';
 import { UsersPanel } from '../components/UsersPanel';
@@ -76,7 +77,7 @@ import {
   toInventoryDateKey,
 } from '../components/InventoryDateTimeBar';
 
-type ScreenTab = 'home' | 'more' | 'stock' | 'inventory' | 'markdown' | 'orders' | 'orderSheet' | 'deliveries' | 'tasks' | 'support' | 'users' | 'fob' | 'audioQc';
+type ScreenTab = 'home' | 'more' | 'stock' | 'inventory' | 'markdown' | 'orders' | 'orderSheet' | 'deliveries' | 'tasks' | 'regulations' | 'support' | 'users' | 'fob' | 'audioQc';
 
 type EditingCell = {
   productId: string;
@@ -1704,6 +1705,13 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
         </View>
       );
     }
+    if (activeTab === 'regulations') {
+      return (
+        <View style={styles.tabContentWrap}>
+          <RegulationsPanel token={session.token} fontScale={fontScale} />
+        </View>
+      );
+    }
     if (activeTab === 'orders') {
       return (
         <View style={styles.tabContentWrap}>
@@ -1763,6 +1771,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
     { key: 'stock', label: 'Остатки' },
     canManage ? { key: 'orderSheet', label: 'Заказ' } : { key: 'orders', label: 'Заказы' },
     { key: 'tasks', label: 'Задачи' },
+    { key: 'regulations', label: 'Регламент' },
     { key: 'more', label: 'Ещё' },
   ];
   const activeNavKey: ScreenTab = bottomNav.some((item) => item.key === activeTab) ? activeTab : 'home';
@@ -1785,11 +1794,12 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
               key={tab.key}
               accessibilityRole="tab"
               accessibilityState={{ selected: active }}
-              style={[styles.bottomTabButton, active && styles.bottomTabButtonActive]}
+              style={[styles.bottomTabButton, tab.key === 'regulations' && styles.bottomTabButtonWide, active && styles.bottomTabButtonActive]}
               onPress={() => setActiveTab(tab.key)}
             >
               {tab.key === 'tasks' && hasUnreadTasks && <View style={styles.taskBadge} />}
-              <Text style={[styles.bottomTabButtonText, { fontSize: Math.round(18 * fontScale) }, active && styles.bottomTabButtonTextActive]}>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}
+                style={[styles.bottomTabButtonText, { fontSize: Math.round(18 * fontScale) }, active && styles.bottomTabButtonTextActive]}>
                 {tab.label}
               </Text>
             </Pressable>
@@ -2696,6 +2706,9 @@ const styles = StyleSheet.create({
   },
   bottomTabButtonActive: {
     backgroundColor: '#1f4f37',
+  },
+  bottomTabButtonWide: {
+    flex: 1.35,
   },
   bottomTabButtonText: {
     color: '#2f4437',

@@ -5,6 +5,7 @@ import { registerAudioQcRoutes } from '../routes/audioQcRoutes';
 import { registerCheckInRoutes } from '../routes/checkInRoutes';
 import { registerFobRoutes } from '../routes/fobRoutes';
 import { registerNotificationRoutes } from '../routes/notificationRoutes';
+import { registerRegulationRoutes } from '../routes/regulationRoutes';
 import { registerSupportRoutes } from '../routes/supportRoutes';
 import { registerTaskRoutes } from '../routes/taskRoutes';
 import { registerUserRoutes } from '../routes/userRoutes';
@@ -27,6 +28,7 @@ export const createRussiaApp = () => {
   registerFobRoutes(app);
   registerNotificationRoutes(app);
   registerTaskRoutes(app);
+  registerRegulationRoutes(app);
   registerSupportRoutes(app);
 
   app.use((req, res) => {

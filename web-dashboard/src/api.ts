@@ -37,6 +37,7 @@ import {
   StoreTablet, TaskRepeat, TaskSeries, DeliveryReceipt, DeliverySupplier, DeliverySupplierInput
 } from './types';
 import { downloadFileName } from './downloadFileName';
+import type { Regulation, RegulationInput } from '../../shared/seller-regulations';
 
 const RU_API_BASE_URL = (import.meta.env.VITE_RU_API_URL || '/ru').replace(/\/+$/, '');
 const DXB_API_BASE_URL = (import.meta.env.VITE_DXB_API_URL || '/dxb').replace(/\/+$/, '');
@@ -337,6 +338,17 @@ export const api = {
     },
     delete: async (token: string, userId: string) => {
       await ruRequest<{}>(`/api/users/${userId}`, { method: 'DELETE', token });
+    },
+  },
+  regulations: {
+    list: async (token: string) =>
+      (await ruRequest<{ regulations: Regulation[] }>('/api/regulations', { token })).regulations,
+    create: async (token: string, body: RegulationInput) =>
+      (await ruRequest<{ regulation: Regulation }>('/api/regulations', { method: 'POST', token, body })).regulation,
+    update: async (token: string, id: number, body: RegulationInput & { revision: number }) =>
+      (await ruRequest<{ regulation: Regulation }>(`/api/regulations/${id}`, { method: 'PUT', token, body })).regulation,
+    remove: async (token: string, regulation: Regulation) => {
+      await ruRequest(`/api/regulations/${regulation.id}?revision=${regulation.revision}`, { method: 'DELETE', token });
     },
   },
   tasks: {

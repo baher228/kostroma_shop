@@ -1,0 +1,90 @@
+.regulation-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr));
+  align-items: start;
+  gap: 1rem;
+}
+
+.regulation-group,
+.regulation-editor {
+  background: white;
+  border: 1px solid #dbe5df;
+  border-radius: 14px;
+  padding: 1rem;
+}
+
+.regulation-group,
+.regulation-editor,
+.regulation-card {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.regulation-group h3,
+.regulation-editor h3,
+.regulation-card h4,
+.regulation-card p {
+  margin: 0;
+}
+
+.regulation-card {
+  background: #f8faf8;
+  border: 1px solid #dbe5df;
+  border-radius: 10px;
+  padding: 0.875rem;
+}
+
+.regulation-card-important {
+  background: #fff6f4;
+  border-color: #edaaa4;
+}
+
+.regulation-card-important p {
+  color: #96271e;
+}
+
+.regulation-card p {
+  white-space: pre-wrap;
+  line-height: 1.55;
+}
+
+.regulation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.regulation-editor fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 0.75rem;
+  padding: 0;
+  border: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.regulation-editor label {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.regulation-body-field {
+  grid-column: 1 / -1;
+}
+
+.regulation-editor textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+.regulation-editor .regulation-important-field {
+  display: flex;
+  align-items: center;
+}
+
+.regulation-important-field input {
+  width: auto;
+}

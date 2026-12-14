@@ -684,17 +684,28 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
     if (!editingProduct) return;
     setProductSaveError('');
     try {
+      const untouchedMissingWeight = editingProduct.packWeightKg == null && editForm.packWeightKg === '';
+      const untouchedMissingPrice = editingProduct.unitPriceRubVat == null && editForm.unitPriceRubVat === '';
       const original = {
         ...productToForm(editingProduct),
-        packWeightKg: editingProduct.packWeightKg ?? 1,
-        unitPriceRubVat: editingProduct.unitPriceRubVat ?? 0,
+        packWeightKg: editingProduct.packWeightKg,
+        unitPriceRubVat: editingProduct.unitPriceRubVat,
         orderQuantum: editingProduct.orderQuantum ?? null,
       };
-      const next = productFormPayload(editForm);
+      const next = productFormPayload({
+        ...editForm,
+        packWeightKg: untouchedMissingWeight ? '1' : editForm.packWeightKg,
+      });
+      const { packWeightKg, unitPriceRubVat, ...otherFields } = next;
+      const editedFields = {
+        ...otherFields,
+        ...(untouchedMissingWeight ? {} : { packWeightKg }),
+        ...(untouchedMissingPrice ? {} : { unitPriceRubVat }),
+      };
       const changes = Object.fromEntries(
-        (Object.keys(next) as (keyof ProductPayload)[])
-          .filter((key) => next[key] !== original[key])
-          .map((key) => [key, next[key]]),
+        (Object.keys(editedFields) as (keyof ProductPayload)[])
+          .filter((key) => editedFields[key] !== original[key])
+          .map((key) => [key, editedFields[key]]),
       ) as Partial<ProductPayload>;
       if (Object.keys(changes).length === 0) {
         setEditingProduct(null);

@@ -39,10 +39,10 @@ export const productToForm = (product?: Product): ProductForm => ({
   category: product?.category ?? PRODUCT_CATEGORIES[0],
   packType: product?.packType ?? '',
   unitsInPack: product?.unitsInPack ?? 1,
-  packWeightKg: decimalDraft(product?.packWeightKg ?? 1),
+  packWeightKg: product ? decimalDraft(product.packWeightKg ?? '') : '1',
   orderQuantum: product?.orderQuantum == null ? '' : String(product.orderQuantum).replace('.', ','),
   shelfLifeDays: product?.shelfLifeDays ?? 1,
-  unitPriceRubVat: decimalDraft(product?.unitPriceRubVat ?? 0),
+  unitPriceRubVat: product ? decimalDraft(product.unitPriceRubVat ?? '') : '0',
   minStockUnits: product?.minStockUnits ?? 0,
   maxStockUnits: product?.maxStockUnits ?? 0,
 });

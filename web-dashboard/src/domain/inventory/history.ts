@@ -1,4 +1,5 @@
 import type { InventorySnapshotItem } from '../../types';
+import { parseDecimal } from '../../../../shared/decimal-input.ts';
 
 export const inventoryHistoryCell = (
   draftQuantity: string | undefined,
@@ -7,7 +8,7 @@ export const inventoryHistoryCell = (
   productId?: string,
 ) => {
   const item = snapshot && productId ? snapshot.get(productId) : undefined;
-  const quantity = snapshot ? item?.quantity ?? null : draftQuantity ? Number.parseInt(draftQuantity, 10) : null;
+  const quantity = snapshot ? item?.quantity ?? null : parseDecimal(draftQuantity);
   const price = snapshot ? item?.inventoryPrice ?? null : draftPrice ?? null;
   return {
     quantity: quantity ?? '',

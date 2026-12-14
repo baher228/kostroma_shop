@@ -10,9 +10,9 @@ type SellerOrderRow = {
   product_id: string;
   product_name: string;
   business_category: BusinessCategory | null;
-  stock_on_hand: number | null;
-  requested_packs: number;
-  requested_units: number;
+  stock_on_hand: number | string | null;
+  requested_packs: number | string;
+  requested_units: number | string;
   auto_suggested: boolean;
   order_date: string | null;
   status: 'new' | 'processed';
@@ -26,9 +26,9 @@ const mapOrder = (row: SellerOrderRow): SellerOrder => ({
   productId: row.product_id,
   productName: row.product_name,
   businessCategory: row.business_category ?? DEFAULT_BUSINESS_CATEGORY,
-  stockOnHand: row.stock_on_hand,
-  requestedPacks: row.requested_packs,
-  requestedUnits: row.requested_units,
+  stockOnHand: row.stock_on_hand === null ? null : Number(row.stock_on_hand),
+  requestedPacks: Number(row.requested_packs),
+  requestedUnits: Number(row.requested_units),
   autoSuggested: row.auto_suggested,
   orderDate: row.order_date,
   status: row.status,

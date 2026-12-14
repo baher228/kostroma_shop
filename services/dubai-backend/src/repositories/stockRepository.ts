@@ -28,7 +28,7 @@ type ProductDbRow = {
 type ValueDbRow = {
   product_id: string;
   day_date: string;
-  value: number;
+  value: number | string;
 };
 
 type DashboardOverrideDbRow = {
@@ -705,7 +705,7 @@ export const getStockTable = async (
     : buildDateRange(range.from, range.to);
   const byProductAndDate = new Map<string, string>();
   for (const item of valuesResult.rows) {
-    byProductAndDate.set(`${item.product_id}:${item.day_date}`, String(item.value));
+    byProductAndDate.set(`${item.product_id}:${item.day_date}`, String(Number(item.value)));
   }
   const dashboardOverridesByProduct = new Map<string, Record<string, string>>();
   for (const item of dashboardOverridesResult.rows) {
@@ -846,21 +846,6 @@ export const getPreviousInventorySubmission = async (
   return row ? mapInventorySubmission(row) : null;
 };
 
-const MAX_STOCK_VALUE = 50;
-const MAX_INVENTORY_VALUE = 9999;
-
-const sanitizeStockValue = (raw: string, max = MAX_STOCK_VALUE): string => {
-  const digits = raw.replace(/[^0-9]/g, '');
-  if (!digits) {
-    return '';
-  }
-  const parsed = Number.parseInt(digits, 10);
-  if (Number.isNaN(parsed)) {
-    return '';
-  }
-  return String(Math.min(max, Math.max(0, parsed)));
-};
-
 export const upsertStockValue = async (
   viewer: OpsTokenClaims,
   params: { shopId?: string; productId: string; date: string; value: string; kind?: StockValueKind; countedAt?: string },
@@ -915,8 +900,7 @@ export const upsertStockValue = async (
     );
   }
 
-  const sanitized = sanitizeStockValue(params.value, isInventory ? MAX_INVENTORY_VALUE : MAX_STOCK_VALUE);
-  if (!sanitized) {
+  if (params.value === '') {
     await opsDb.query(
       `
         DELETE FROM ${valuesTable}
@@ -932,11 +916,11 @@ export const upsertStockValue = async (
   await opsDb.query(
     `
       INSERT INTO ${valuesTable} (shop_id, product_id, day_date, value, updated_at)
-      VALUES ($1, $2, $3::date, $4::integer, NOW())
+      VALUES ($1, $2, $3::date, $4::numeric, NOW())
       ON CONFLICT (shop_id, product_id, day_date)
       DO UPDATE SET value = EXCLUDED.value, updated_at = NOW();
     `,
-    [targetShop.id, params.productId, params.date, Number.parseInt(sanitized, 10)],
+    [targetShop.id, params.productId, params.date, params.value.replace(',', '.')],
   );
   return true;
 };

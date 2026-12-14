@@ -1,5 +1,4 @@
 import {
-  MAX_ORDER_VALUE_LEN,
   WEEK_DAYS,
   type DashboardColumn,
   type DashboardColumnKey,
@@ -9,7 +8,8 @@ import {
   type DashboardWeekRef,
   type WeekDateMap,
   type WeekSlot,
-} from './dashboard-config';
+} from './dashboard-config.ts';
+import { parseDecimal, roundQuantity } from './decimal-input.ts';
 
 type DashboardProductLike = {
   productId: string;
@@ -43,9 +43,6 @@ const formatDateShort = (iso: string): string => {
   return `${day}.${month}`;
 };
 
-export const sanitizeOrderValue = (raw: string): string =>
-  raw.replace(/[^0-9]/g, '').slice(0, MAX_ORDER_VALUE_LEN);
-
 export const isManualOrderKey = (key: DashboardColumnKey): key is DashboardManualOrderKey =>
   key === 'orderPackThu' || key === 'orderPackSat' || key === 'orderPackTue';
 
@@ -59,18 +56,12 @@ export const isManualStockKey = (
   key === 'currentSun' ||
   key === 'currentMon';
 
-export const parseStockNumber = (raw?: string): number | null => {
-  if (!raw) {
-    return null;
-  }
-  const parsed = Number.parseInt(raw, 10);
-  return Number.isNaN(parsed) ? null : parsed;
-};
+export const parseStockNumber = parseDecimal;
 
 export const diffStocks = (startRaw?: string, endRaw?: string): string => {
   const start = parseStockNumber(startRaw);
   const end = parseStockNumber(endRaw);
-  return start === null || end === null ? '' : String(start - end);
+  return start === null || end === null ? '' : String(roundQuantity(start - end));
 };
 
 export const computeSold = (startRaw?: string, deliveryRaw?: string, endRaw?: string): string => {
@@ -80,14 +71,14 @@ export const computeSold = (startRaw?: string, deliveryRaw?: string, endRaw?: st
     return '';
   }
   const delivery = parseStockNumber(deliveryRaw) ?? 0;
-  return String(Math.max(0, start + delivery - end));
+  return String(roundQuantity(Math.max(0, start + delivery - end)));
 };
 
 export const computeStockWithOrder = (stockRaw?: string, orderUnitsRaw?: string): string => {
   if (!hasValue(stockRaw) && !hasValue(orderUnitsRaw)) {
     return '';
   }
-  return String((parseStockNumber(stockRaw) ?? 0) + (parseStockNumber(orderUnitsRaw) ?? 0));
+  return String(roundQuantity((parseStockNumber(stockRaw) ?? 0) + (parseStockNumber(orderUnitsRaw) ?? 0)));
 };
 
 export const computeDashboardSold = (startRaw?: string, deliveryRaw?: string, endRaw?: string): string => {
@@ -97,15 +88,15 @@ export const computeDashboardSold = (startRaw?: string, deliveryRaw?: string, en
   const start = parseStockNumber(startRaw) ?? 0;
   const delivery = parseStockNumber(deliveryRaw) ?? 0;
   const end = parseStockNumber(endRaw) ?? 0;
-  return String(Math.max(0, start + delivery - end));
+  return String(roundQuantity(Math.max(0, start + delivery - end)));
 };
 
 export const orderUnitsFromPacks = (packsRaw: string, unitsInPack: number | null): string => {
   if (!packsRaw || unitsInPack === null || unitsInPack <= 0) {
     return '';
   }
-  const packs = Number.parseInt(packsRaw, 10);
-  return Number.isNaN(packs) ? '' : String(packs * unitsInPack);
+  const packs = parseDecimal(packsRaw);
+  return packs === null ? '' : String(roundQuantity(packs * unitsInPack));
 };
 
 const weekdaySlot = (dateKey: string): keyof WeekDateMap | null => {

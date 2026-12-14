@@ -12,6 +12,7 @@ const {
   updateProductSchema,
   updateSellerOrderStatusSchema,
   updateShopSchema,
+  upsertOrderSheetValueSchema,
   upsertStockValueSchema,
 } = require('../dist/http/validation');
 
@@ -30,6 +31,28 @@ test('Dubai verifier accepts ops tokens and rejects personal session tokens', ()
   const opsToken = signOpsToken(personalSessionUser);
   assert.equal(verifyOpsToken(opsToken).role, 'manager');
   assert.equal(verifyOpsToken(signSessionToken(personalSessionUser)), null);
+});
+
+test('Dubai quantity schemas accept three fractional places and preserve quantity limits', () => {
+  const cell = { shopId: 'shop_main', productId: 'prod_1', date: '2026-05-02' };
+  for (const kind of ['stock', 'inventory', 'markdown']) {
+    for (const value of ['1,005', '1.005', '0', '']) {
+      assert.equal(upsertStockValueSchema.parse({ ...cell, kind, value }).value, value);
+    }
+    assert.equal(upsertStockValueSchema.safeParse({ ...cell, kind, value: '1,0051' }).success, false);
+  }
+  assert.equal(upsertStockValueSchema.safeParse({ ...cell, kind: 'stock', value: '50,001' }).success, false);
+  assert.equal(upsertStockValueSchema.safeParse({ ...cell, kind: 'inventory', value: '9999.001' }).success, false);
+  assert.equal(upsertOrderSheetValueSchema.parse({ ...cell, value: '99999.999' }).value, '99999.999');
+  assert.equal(upsertOrderSheetValueSchema.safeParse({ ...cell, value: '100000' }).success, false);
+
+  const items = [{ productId: cell.productId, stockOnHand: 0.125, requestedPacks: 1.005, requestedUnits: 3.015 }];
+  const order = { shopId: cell.shopId, orderDate: cell.date, items };
+  assert.equal(createSellerOrderBulkSchema.parse(order).items[0].requestedUnits, 3.015);
+  assert.equal(createSellerOrderBulkSchema.safeParse({
+    ...order,
+    items: [{ ...items[0], requestedPacks: 1.0005 }],
+  }).success, false);
 });
 
 test('Dubai order schema rejects personal and free-text fields', () => {

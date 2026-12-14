@@ -9,6 +9,7 @@ import {
 } from '../../dashboardConfig';
 import type { Product, ProductPayload } from '../../types';
 import { formatOptionalPrice } from '../../shared/format';
+import { decimalDraft, parseDecimal } from '../../../../shared/decimal-input';
 export {
   buildDashboardRowValues,
   computeDashboardSold,
@@ -25,20 +26,12 @@ export {
   mapWeekDates,
   orderUnitsFromPacks,
   parseStockNumber,
-  sanitizeOrderValue,
   splitWeeks,
   type DashboardWeeks,
 } from '../../../../shared/dashboard-calculations';
 
-export const sanitizeStock = (value: string): string => {
-  const parsed = Number.parseInt(value.replace(/[^0-9]/g, ''), 10);
-  if (!Number.isFinite(parsed)) {
-    return '';
-  }
-  return String(Math.min(50, Math.max(0, parsed)));
-};
-
-export type ProductForm = Omit<ProductPayload, 'orderQuantum'> & { orderQuantum: string };
+type DecimalProductField = 'packWeightKg' | 'unitPriceRubVat' | 'orderQuantum';
+export type ProductForm = Omit<ProductPayload, DecimalProductField> & Record<DecimalProductField, string>;
 
 export const productToForm = (product?: Product): ProductForm => ({
   name: product?.name ?? '',
@@ -46,16 +39,20 @@ export const productToForm = (product?: Product): ProductForm => ({
   category: product?.category ?? PRODUCT_CATEGORIES[0],
   packType: product?.packType ?? '',
   unitsInPack: product?.unitsInPack ?? 1,
-  packWeightKg: product?.packWeightKg ?? 1,
+  packWeightKg: decimalDraft(product?.packWeightKg ?? 1),
   orderQuantum: product?.orderQuantum == null ? '' : String(product.orderQuantum).replace('.', ','),
   shelfLifeDays: product?.shelfLifeDays ?? 1,
-  unitPriceRubVat: product?.unitPriceRubVat ?? 0,
+  unitPriceRubVat: decimalDraft(product?.unitPriceRubVat ?? 0),
   minStockUnits: product?.minStockUnits ?? 0,
   maxStockUnits: product?.maxStockUnits ?? 0,
 });
 
-export const productFormPayload = ({ orderQuantum, ...form }: ProductForm): ProductPayload => {
-  const payload = { ...form, name: form.name.trim(), packType: form.packType.trim() };
+export const productFormPayload = ({ orderQuantum, packWeightKg, unitPriceRubVat, ...form }: ProductForm): ProductPayload => {
+  const weight = parseDecimal(packWeightKg);
+  const price = unitPriceRubVat === '' ? 0 : parseDecimal(unitPriceRubVat);
+  if (weight === null || weight <= 0) throw new Error('Введите вес упаковки больше нуля.');
+  if (price === null || price < 0) throw new Error('Введите цену от нуля.');
+  const payload = { ...form, name: form.name.trim(), packType: form.packType.trim(), packWeightKg: weight, unitPriceRubVat: price };
   if (form.businessCategory !== 'Деликатесы') return payload;
 
   const raw = orderQuantum.trim();

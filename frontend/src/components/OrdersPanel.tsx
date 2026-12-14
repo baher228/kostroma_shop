@@ -16,18 +16,13 @@ import { BUSINESS_CATEGORIES, DEFAULT_BUSINESS_CATEGORY } from '../constants/das
 import { BusinessCategory, Session, SellerOrder, StockTable } from '../types/models';
 import { BusinessCategoryTabs } from './BusinessCategoryTabs';
 import { isTabletEntryOpenToday } from '../../../shared/entry-window';
+import { acceptsDecimalDraft, decimalDraft, parseDecimal, roundQuantity } from '../../../shared/decimal-input';
 import { useMinuteClock } from '../hooks/useMinuteClock';
 
 const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : 'Ошибка сервера.';
 
-const parseStock = (raw?: string): number | null => {
-  if (!raw) {
-    return null;
-  }
-  const parsed = Number.parseInt(raw, 10);
-  return Number.isNaN(parsed) ? null : parsed;
-};
+const parseStock = parseDecimal;
 
 const todayDateKey = (): string => {
   const now = new Date();
@@ -120,7 +115,7 @@ const suggestPacks = (row: StockTable['rows'][number], stockOnHand: number | nul
     return 0;
   }
   if (!unitsInPack) {
-    return suggestedUnits;
+    return roundQuantity(suggestedUnits);
   }
   return Math.max(1, Math.ceil(suggestedUnits / unitsInPack));
 };
@@ -141,7 +136,7 @@ const suggestDelicaciesPacks = (
   if (previousStock === null) {
     return 0;
   }
-  const soldUnits = Math.max(0, previousStock + (deliveredOrder?.requestedUnits ?? 0) - stockOnHand);
+  const soldUnits = roundQuantity(Math.max(0, previousStock + (deliveredOrder?.requestedUnits ?? 0) - stockOnHand));
   const unitsInPack = row.unitsInPack && row.unitsInPack > 0 ? row.unitsInPack : 1;
   return soldUnits > 0 ? Math.ceil(soldUnits / unitsInPack) : 0;
 };
@@ -216,7 +211,7 @@ export const OrdersPanel = ({ session }: OrdersPanelProps) => {
       }
 
       const savedPacksByProduct = Object.fromEntries(
-        savedOrderValues.map((entry) => [entry.productId, String(entry.packs)]),
+        savedOrderValues.map((entry) => [entry.productId, decimalDraft(entry.packs)]),
       );
       const defaults: Record<string, string> = {};
       for (const row of nextTable.rows) {
@@ -224,7 +219,7 @@ export const OrdersPanel = ({ session }: OrdersPanelProps) => {
         const suggested = activeBusinessCategory === 'Деликатесы'
           ? suggestDelicaciesPacks(row, stock, preferred, nextOrders)
           : suggestPacks(row, stock);
-        defaults[row.productId] = savedPacksByProduct[row.productId] ?? (suggested > 0 ? String(suggested) : '');
+        defaults[row.productId] = savedPacksByProduct[row.productId] ?? (suggested > 0 ? decimalDraft(suggested) : '');
       }
       setPacksByProduct(defaults);
       setOriginalPacksByProduct(defaults);
@@ -285,14 +280,7 @@ export const OrdersPanel = ({ session }: OrdersPanelProps) => {
     }
 
     const rowsToSubmit = table.rows
-      .map((row) => {
-        const raw = (packsByProduct[row.productId] ?? '').trim();
-        const requestedPacks = raw ? Number.parseInt(raw, 10) : 0;
-        return {
-          row,
-          requestedPacks: Number.isFinite(requestedPacks) && requestedPacks >= 0 ? requestedPacks : 0,
-        };
-      });
+      .map((row) => ({ row, requestedPacks: parseDecimal(packsByProduct[row.productId]) ?? 0 }));
 
     if (rowsToSubmit.length === 0) {
       setError('В списке нет позиций для отправки.');
@@ -305,7 +293,7 @@ export const OrdersPanel = ({ session }: OrdersPanelProps) => {
       setError('');
       const items = rowsToSubmit.map(({ row, requestedPacks }) => {
         const unitsInPack = row.unitsInPack && row.unitsInPack > 0 ? row.unitsInPack : 1;
-        const requestedUnits = requestedPacks * unitsInPack;
+        const requestedUnits = roundQuantity(requestedPacks * unitsInPack);
         const stockOnHand = stockDate ? parseStock(row.values[stockDate]) : null;
         const suggested = activeBusinessCategory === 'Деликатесы' && stockDate
           ? suggestDelicaciesPacks(row, stockOnHand, stockDate, orders)
@@ -368,7 +356,7 @@ export const OrdersPanel = ({ session }: OrdersPanelProps) => {
                   <View style={styles.orderTopRow}>
                     <View style={styles.stockBlock}>
                       <Text style={styles.stockLabel}>Остаток</Text>
-                      <Text style={styles.stockValueText}>{currentStock ?? '-'}</Text>
+                      <Text style={styles.stockValueText}>{currentStock === null ? '-' : decimalDraft(currentStock)}</Text>
                     </View>
 
                     <View style={styles.orderBlock}>
@@ -376,15 +364,16 @@ export const OrdersPanel = ({ session }: OrdersPanelProps) => {
                       <TextInput
                         value={packsByProduct[row.productId] ?? ''}
                         onChangeText={(value) => {
+                          if (!acceptsDecimalDraft(value, 4)) return;
                           setSubmittedByProduct((current) => ({ ...current, [row.productId]: false }));
                           setPacksByProduct((current) => ({
                             ...current,
-                            [row.productId]: value.replace(/[^0-9]/g, '').slice(0, 4),
+                            [row.productId]: decimalDraft(value),
                           }));
                         }}
                         editable={!entryLocked}
                         style={[styles.orderValueInput, entryLocked && styles.lockedInput]}
-                        keyboardType="number-pad"
+                        keyboardType="decimal-pad"
                         placeholder="Коробки"
                         placeholderTextColor="#7a8b7f"
                       />
@@ -473,13 +462,13 @@ export const OrdersPanel = ({ session }: OrdersPanelProps) => {
             {orders.map((order) => (
               <View key={order.id} style={styles.historyCard}>
                 <Text style={styles.historyMain}>
-                  {order.productName} · {order.requestedPacks} кор. ({order.requestedUnits} шт.)
+                  {order.productName} · {decimalDraft(order.requestedPacks)} кор. ({decimalDraft(order.requestedUnits)} шт.)
                 </Text>
                 <Text style={styles.historyMeta}>
                   {order.shopName ?? order.shopId} · {order.orderDate ? `на ${order.orderDate} · ` : ''}{toIsoLabel(order.createdAt)}
                 </Text>
                 <Text style={styles.historyMeta}>
-                  Остаток: {order.stockOnHand ?? '-'} · {order.autoSuggested ? 'Авто' : 'Ручной'} · {order.status}
+                  Остаток: {order.stockOnHand === null ? '-' : decimalDraft(order.stockOnHand)} · {order.autoSuggested ? 'Авто' : 'Ручной'} · {order.status}
                 </Text>
               </View>
             ))}

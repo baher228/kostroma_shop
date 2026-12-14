@@ -684,7 +684,12 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
     if (!editingProduct) return;
     setProductSaveError('');
     try {
-      const original = { ...productToForm(editingProduct), orderQuantum: editingProduct.orderQuantum ?? null };
+      const original = {
+        ...productToForm(editingProduct),
+        packWeightKg: editingProduct.packWeightKg ?? 1,
+        unitPriceRubVat: editingProduct.unitPriceRubVat ?? 0,
+        orderQuantum: editingProduct.orderQuantum ?? null,
+      };
       const next = productFormPayload(editForm);
       const changes = Object.fromEntries(
         (Object.keys(next) as (keyof ProductPayload)[])

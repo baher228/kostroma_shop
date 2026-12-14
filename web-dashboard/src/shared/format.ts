@@ -6,8 +6,6 @@ export const messageOf = (error: unknown): string =>
 
 export const intOrZero = (value: string): number => Number.parseInt(value || '0', 10) || 0;
 
-export const numberOrZero = (value: string): number => Number.parseFloat(value || '0') || 0;
-
 export const formatMinutes = (minutes: number): string => {
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;

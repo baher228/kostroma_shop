@@ -25,7 +25,7 @@ export type OrderSheet = {
 type AggRow = {
   product_id: string;
   shop_id: string;
-  packs: number;
+  packs: number | string;
 };
 
 export type OrderSheetValueEntry = {
@@ -87,7 +87,7 @@ export const getOrderSheet = async (date: string, businessCategory: BusinessCate
 
   const orderMap = new Map<string, number>();
   for (const row of ordersResult.rows) {
-    orderMap.set(`${row.product_id}:${row.shop_id}`, row.packs);
+    orderMap.set(`${row.product_id}:${row.shop_id}`, Number(row.packs));
   }
 
   const rows: OrderSheetRow[] = productsResult.rows.map((product: ProductRow) => {
@@ -111,7 +111,7 @@ export const getOrderSheet = async (date: string, businessCategory: BusinessCate
       shelfLifeDays: product.shelf_life_days,
       unitPriceRubVat: toNullableNumber(product.unit_price_rub_vat),
       shopValues,
-      total,
+      total: Number(total.toFixed(3)),
     };
   });
 
@@ -135,7 +135,7 @@ export const listOrderSheetValues = async (
   if (businessCategory) {
     params.push(businessCategory);
   }
-  const result = await opsDb.query<{ shop_id: string; product_id: string; order_date: string; packs: number }>(
+  const result = await opsDb.query<{ shop_id: string; product_id: string; order_date: string; packs: number | string }>(
     `
       SELECT shop_id, product_id, order_date::text AS order_date, packs
       FROM order_sheet_values
@@ -148,11 +148,11 @@ export const listOrderSheetValues = async (
     params,
   );
 
-  return result.rows.map((row: { shop_id: string; product_id: string; order_date: string; packs: number }) => ({
+  return result.rows.map((row: AggRow & { order_date: string }) => ({
     shopId: row.shop_id,
     productId: row.product_id,
     orderDate: row.order_date,
-    packs: row.packs,
+    packs: Number(row.packs),
   }));
 };
 
@@ -175,8 +175,8 @@ export const upsertOrderSheetValue = async (
     return false;
   }
 
-  const packs = Number.parseInt(params.value, 10);
-  if (!params.value || Number.isNaN(packs) || packs <= 0) {
+  const packs = Number(params.value.replace(',', '.'));
+  if (!Number.isFinite(packs) || packs <= 0) {
     await opsDb.query(
       `
         DELETE FROM order_sheet_values

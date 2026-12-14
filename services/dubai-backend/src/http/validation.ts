@@ -168,6 +168,8 @@ export const updateShopMachineSchema = z.object({
 
 const stockValueKindSchema = z.enum(['stock', 'inventory', 'markdown']).optional().default('stock');
 const countValueKindSchema = z.enum(['inventory', 'markdown']).optional().default('inventory');
+const stockQuantity = z.string().regex(/^(?:\d{1,4}(?:[.,]\d{1,3})?|[.,]\d{1,3})?$/);
+const decimalOrderQuantity = (max: number) => z.number().min(0).max(max).multipleOf(0.001);
 
 export const listStockTableQuerySchema = z.object({
   shopId: z.string().trim().min(1).max(100).optional(),
@@ -197,11 +199,14 @@ export const upsertStockValueSchema = z.object({
   shopId: z.string().trim().min(1).max(100).optional(),
   productId: z.string().trim().min(1).max(100),
   date: dateKeySchema,
-  value: z.string().regex(/^\d{0,4}$/),
+  value: stockQuantity,
   countedAt: z.string().datetime({ offset: true }).optional(),
 }).refine(
-  (payload) => payload.value === '' || payload.kind !== 'stock' || Number.parseInt(payload.value, 10) <= 50,
-  { message: 'Stock must be in range 0-50.', path: ['value'] },
+  (payload) => {
+    const value = Number(payload.value.replace(',', '.'));
+    return value <= (payload.kind === 'stock' ? 50 : 9999);
+  },
+  { message: 'Quantity exceeds the maximum for this table.', path: ['value'] },
 );
 
 export const updateProductMetaSchema = z
@@ -288,9 +293,9 @@ export const createSellerOrderSchema = z.object({
   shopId: z.string().trim().min(1).max(100),
   businessCategory: businessCategorySchema.optional().default(DEFAULT_BUSINESS_CATEGORY),
   productId: z.string().trim().min(1).max(100),
-  stockOnHand: z.number().int().min(0).max(9999).optional().nullable(),
-  requestedPacks: z.number().int().min(0).max(9999),
-  requestedUnits: z.number().int().min(0).max(99999),
+  stockOnHand: decimalOrderQuantity(9999).optional().nullable(),
+  requestedPacks: decimalOrderQuantity(9999),
+  requestedUnits: decimalOrderQuantity(99999),
   autoSuggested: z.boolean().optional().default(false),
   orderDate: dateKeySchema.optional(),
 }).strict()
@@ -300,9 +305,9 @@ export const createSellerOrderSchema = z.object({
 
 const sellerOrderItemSchema = z.object({
   productId: z.string().trim().min(1).max(100),
-  stockOnHand: z.number().int().min(0).max(9999).optional().nullable(),
-  requestedPacks: z.number().int().min(0).max(9999),
-  requestedUnits: z.number().int().min(0).max(99999),
+  stockOnHand: decimalOrderQuantity(9999).optional().nullable(),
+  requestedPacks: decimalOrderQuantity(9999),
+  requestedUnits: decimalOrderQuantity(99999),
   autoSuggested: z.boolean().optional().default(false),
 }).strict();
 
@@ -338,7 +343,7 @@ export const upsertOrderSheetValueSchema = z.object({
   shopId: z.string().trim().min(1).max(100),
   productId: z.string().trim().min(1).max(100),
   date: dateKeySchema,
-  value: z.string().regex(/^\d{0,5}$/),
+  value: z.string().regex(/^(?:\d{1,5}(?:[.,]\d{1,3})?|[.,]\d{1,3})?$/),
 });
 
 export const subcategorySchema = z.object({

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { computeDashboardSold, computeStockWithOrder, orderUnitsFromPacks } from '../../shared/dashboard-calculations.ts';
+import { acceptsDecimalDraft, normalizeQuantity } from '../../shared/decimal-input.ts';
+import { mgOrderAmount } from '../../shared/mg-order-amount.ts';
 
 test('current Fri-Mon sold formula uses current Thursday stock and Saturday order', async () => {
   const source = await readFile(new URL('../../shared/dashboard-calculations.ts', import.meta.url), 'utf8');
@@ -28,14 +31,24 @@ test('current Mon-Wed sold formula uses previous Sunday stock and Tuesday order'
   );
 });
 
-test('dashboard sold formulas treat blank cells as zero and clamp negatives', async () => {
-  const source = await readFile(new URL('../../shared/dashboard-calculations.ts', import.meta.url), 'utf8');
+test('dashboard sold formulas treat blank cells as zero and clamp negatives', () => {
+  assert.equal(computeDashboardSold('', '', ''), '');
+  assert.equal(computeDashboardSold('', '1,5'), '1.5');
+  assert.equal(computeDashboardSold('1,5', '', '2'), '0');
+  assert.equal(computeDashboardSold('0,1', '0.2', '0,1'), '0.2');
+});
 
-  assert.match(source, /const computeDashboardSold = \(startRaw\?: string, deliveryRaw\?: string, endRaw\?: string\): string => \{/);
-  assert.match(source, /const start = parseStockNumber\(startRaw\) \?\? 0;/);
-  assert.match(source, /const delivery = parseStockNumber\(deliveryRaw\) \?\? 0;/);
-  assert.match(source, /const end = parseStockNumber\(endRaw\) \?\? 0;/);
-  assert.match(source, /return String\(Math\.max\(0, start \+ delivery - end\)\);/);
+test('quantity drafts preserve a comma and order calculations use the full fraction', () => {
+  assert.ok(acceptsDecimalDraft('1,', 4));
+  assert.ok(acceptsDecimalDraft('1,005', 4));
+  assert.equal(acceptsDecimalDraft('1,0052', 4), false);
+  assert.equal(acceptsDecimalDraft('1.2,3', 4), false);
+  assert.equal(normalizeQuantity('1,5', 50), '1.5');
+  assert.equal(normalizeQuantity('0,000', 50), '0');
+  assert.equal(normalizeQuantity('', 50), '');
+  assert.equal(orderUnitsFromPacks('1,5', 3), '4.5');
+  assert.equal(computeStockWithOrder('0,1', '0,2'), '0.3');
+  assert.equal(mgOrderAmount(2.5, '1,5'), '3,75');
 });
 
 test('previous sold columns are wired to the matching previous week sold calculations', async () => {
@@ -119,7 +132,6 @@ test('bread daily sold treats blank stock as zero in dashboard and tablet app', 
 
 test('Хлеб keeps the thick line after Saturday «Продано», the weekly «Остаток» column is switched off', async () => {
   const source = await readFile(new URL('../src/panels/products/ProductsPanel.tsx', import.meta.url), 'utf8');
-  const shared = await readFile(new URL('../../shared/dashboard-calculations.ts', import.meta.url), 'utf8');
 
   assert.match(source, /const SHOW_BREAD_WEEK_STOCK_COLUMN = false;/);
   assert.match(source, /const isWeekEndDate = \(date: string\) => isBreadTable && parseDateKey\(date\)\.getDay\(\) === 6;/);
@@ -129,5 +141,4 @@ test('Хлеб keeps the thick line after Saturday «Продано», the weekl
   assert.match(source, /isWeekEndDate\(date\) \? 'week-end-col' : ''/);
   assert.match(source, /const usesWeekdayHeaders = usesMilkTones;/);
   assert.match(source, /usesWeekdayHeaders \? formatWeekdayDateShort\(date\) : formatDateShort\(date\)/);
-  assert.match(shared, /return String\(\(parseStockNumber\(stockRaw\) \?\? 0\) \+ \(parseStockNumber\(orderUnitsRaw\) \?\? 0\)\);/);
 });

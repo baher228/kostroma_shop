@@ -1,5 +1,5 @@
 ﻿import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -62,8 +62,8 @@ import {
   isManualOrderKey,
   isManualStockKey,
   orderUnitsFromPacks,
-  sanitizeOrderValue,
 } from '../../../shared/dashboard-calculations';
+import { acceptsDecimalDraft, decimalDraft, normalizeQuantity, parseDecimal } from '../../../shared/decimal-input';
 import { isBreadSectionBreakProduct, managerProductName } from '../../../shared/product-display';
 import { mgOrderAmount } from '../../../shared/mg-order-amount';
 import { isTabletEntryOpenForDate, isTabletEntryOpenToday } from '../../../shared/entry-window';
@@ -103,6 +103,7 @@ const errorMessage = (error: unknown) => (error instanceof Error ? error.message
 
 const MAX_STOCK_VALUE = 50;
 const MAX_INVENTORY_VALUE = 9999;
+const MAX_ORDER_PACKS = 10 ** MAX_ORDER_VALUE_LEN - 0.001;
 
 const formatInventoryMoney = (value: number): string => {
   const [whole, fraction] = (Math.round(value * 100) / 100).toFixed(2).split('.');
@@ -125,33 +126,59 @@ const formatInventorySubmissionDateTime = (iso: string): string => {
 };
 
 const inventorySumFor = (price: number | null | undefined, quantity: string): number | null => {
-  if (price === null || price === undefined || quantity === '') {
-    return null;
-  }
-  return price * Number.parseInt(quantity, 10);
-};
-
-const sanitizeStockValue = (raw: string, max = MAX_STOCK_VALUE): string => {
-  const digits = raw.replace(/[^0-9]/g, '');
-  if (!digits) {
-    return '';
-  }
-  const parsed = Number.parseInt(digits, 10);
-  if (Number.isNaN(parsed)) {
-    return '';
-  }
-  return String(Math.min(max, Math.max(0, parsed)));
+  const amount = parseDecimal(quantity);
+  return price == null || amount === null ? null : price * amount;
 };
 
 const sanitizeIntegerInput = (raw: string, maxLength = 6): string => raw.replace(/[^0-9]/g, '').slice(0, maxLength);
 
-const sanitizeDecimalInput = (raw: string, decimalPlaces: number): string => {
-  const normalized = raw.replace(',', '.').replace(/[^0-9.]/g, '');
-  const [whole, ...fractionParts] = normalized.split('.');
-  if (!fractionParts.length) {
-    return whole.slice(0, 6);
-  }
-  return `${whole.slice(0, 6)}.${fractionParts.join('').slice(0, decimalPlaces)}`;
+type CommitOrderDraft = () => Promise<void>;
+
+const OrderQuantityInput = ({ value, expanded, onCommit, activeCommit }: {
+  value: string;
+  expanded?: boolean;
+  onCommit: (value: string) => Promise<void>;
+  activeCommit: RefObject<CommitOrderDraft | null>;
+}) => {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const draftCommit = useRef<CommitOrderDraft | null>(null);
+  useBlockAutoAppUpdate(draft !== null || saving);
+
+  useEffect(() => () => {
+    void draftCommit.current?.();
+  }, []);
+
+  return (
+    <TextInput
+      value={draft ?? decimalDraft(value)}
+      editable={!saving}
+      onChangeText={(next) => {
+        if (!acceptsDecimalDraft(next, MAX_ORDER_VALUE_LEN)) return;
+        setDraft(decimalDraft(next));
+        let pending: Promise<void> | undefined;
+        const commit: CommitOrderDraft = () => pending ??= (async () => {
+          setDraft(null);
+          setSaving(true);
+          try {
+            const normalized = normalizeQuantity(next, MAX_ORDER_PACKS);
+            if (normalized !== value) await onCommit(normalized);
+          } finally {
+            if (draftCommit.current === commit) draftCommit.current = null;
+            if (activeCommit.current === commit) activeCommit.current = null;
+            setSaving(false);
+          }
+        })();
+        draftCommit.current = commit;
+        activeCommit.current = commit;
+      }}
+      onEndEditing={() => void draftCommit.current?.()}
+      keyboardType="decimal-pad"
+      style={[styles.dashboardOrderInput, expanded && styles.dashboardOrderInputExpanded]}
+      placeholder="-"
+      placeholderTextColor="#6d7d72"
+    />
+  );
 };
 
 const toDateKey = (date: Date): string => {
@@ -333,7 +360,16 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
   const isStoreTablet = session.user.role === 'store_tablet';
 
   const [activeTab, setActiveTab] = useState<ScreenTab>('home');
-  const openTasks = useCallback(() => setActiveTab('tasks'), []);
+  const activeOrderCommit = useRef<CommitOrderDraft | null>(null);
+  const openTab = useCallback((tab: ScreenTab) => {
+    const commit = activeOrderCommit.current;
+    if (commit) {
+      void commit().then(() => setActiveTab(tab));
+    } else {
+      setActiveTab(tab);
+    }
+  }, []);
+  const openTasks = useCallback(() => openTab('tasks'), [openTab]);
   const { hasUnreadTasks, markTasksViewed, taskNotificationVersion, unregisterPushToken } = useTaskNotifications(
     session,
     openTasks,
@@ -602,30 +638,9 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
     return dashboardOrderValues[`${productId}:${date}`] ?? '';
   };
 
-  const setOrderCellValue = (productId: string, key: DashboardManualOrderKey, value: string) => {
+  const setOrderCellValue = async (productId: string, key: DashboardManualOrderKey, value: string) => {
     const date = orderDateForKey(key);
-    const shopId = selectedShopId;
-    if (!date || !shopId) return;
-    const nextValue = sanitizeOrderValue(value);
-    const fieldKey = `${productId}:${date}`;
-    const previousValue = dashboardOrderValues[fieldKey] ?? '';
-    setDashboardOrderValues((current) => ({
-      ...current,
-      [fieldKey]: nextValue,
-    }));
-    const packs = nextValue ? Number.parseInt(nextValue, 10) : 0;
-    void stockApi.updateOrderValue(session.token, {
-      shopId,
-      productId,
-      orderDate: date,
-      packs: Number.isNaN(packs) ? 0 : packs,
-    }).catch((saveError) => {
-      setDashboardOrderValues((current) => ({
-        ...current,
-        [fieldKey]: previousValue,
-      }));
-      setError(errorMessage(saveError));
-    });
+    if (date) await saveOrderCell(productId, date, value);
   };
 
   const orderPacksForDate = (productId: string, date?: string): string => {
@@ -728,7 +743,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
       date,
       productName: row.name,
     });
-    setEditingValue(row.values[date] ?? '');
+    setEditingValue(decimalDraft(row.values[date] ?? ''));
   };
 
   const getNextRow = (productId: string): StockTableRow | null => {
@@ -752,7 +767,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
       return;
     }
     const key = `${currentCell.productId}:${currentCell.date}`;
-    const nextValue = sanitizeStockValue(editingValue, maxCellValue);
+    const nextValue = normalizeQuantity(editingValue, maxCellValue);
     const nextRow = continueToNext ? getNextRow(currentCell.productId) : null;
     const previousValue = row?.values[currentCell.date] ?? '';
     const advancesOptimistically = Boolean(continueToNext && nextRow);
@@ -779,7 +794,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
           date: currentCell.date,
           productName: nextRow.name,
         });
-        setEditingValue(nextRow.values[currentCell.date] ?? '');
+        setEditingValue(decimalDraft(nextRow.values[currentCell.date] ?? ''));
         setSavingEdit(false);
       }
       await stockApi.updateValue(session.token, {
@@ -929,9 +944,8 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
   };
 
   const parseRequiredDecimal = (label: string, raw: string, allowZero = false): number => {
-    const parsed = Number.parseFloat(raw.trim().replace(',', '.'));
-    const valid = Number.isFinite(parsed) && (allowZero ? parsed >= 0 : parsed > 0);
-    if (!valid) {
+    const parsed = parseDecimal(raw);
+    if (parsed === null || (allowZero ? parsed < 0 : parsed <= 0)) {
       throw new Error(`${label}: введите ${allowZero ? '0 или больше' : 'число больше 0'}.`);
     }
     return parsed;
@@ -1072,7 +1086,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                   style={[styles.cell, styles.workerCell, styles.valueCell, styles.inventoryValueColumn, pending && styles.pendingCell]}
                   onPress={() => openEditCell(row, inventoryDate)}
                 >
-                  <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.valueText, styles.workerValueText]}>{quantity || '-'}</Text>
+                  <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.valueText, styles.workerValueText]}>{decimalDraft(quantity || '-')}</Text>
                 </Pressable>
                 <View style={[styles.cell, styles.workerCell, styles.inventoryValueColumn, styles.inventoryReadOnlyCell]}>
                   <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.valueText, styles.workerValueText]}>
@@ -1219,7 +1233,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                         ]}
                         onPress={() => (entryLocked ? alertStockEntryLocked(date) : openEditCell(row, date))}
                       >
-                        <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.valueText, styles.workerValueText]}>{value || '-'}</Text>
+                        <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.valueText, styles.workerValueText]}>{decimalDraft(value || '-')}</Text>
                       </Pressable>
                     </View>
                   );
@@ -1239,23 +1253,23 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
     return computeDashboardSold(row.values[previousDate], deliveryUnits, row.values[date]);
   };
 
-  const setDailyOrderValue = (productId: string, orderDate: string, value: string) => {
+  const saveOrderCell = async (productId: string, orderDate: string, nextValue: string) => {
     const shopId = selectedShopId;
     if (!shopId) return;
-    const nextValue = sanitizeOrderValue(value);
     const fieldKey = `${productId}:${orderDate}`;
     const previousValue = dashboardOrderValues[fieldKey] ?? '';
     setDashboardOrderValues((current) => ({ ...current, [fieldKey]: nextValue }));
-    const packs = nextValue ? Number.parseInt(nextValue, 10) : 0;
-    void stockApi.updateOrderValue(session.token, {
-      shopId,
-      productId,
-      orderDate,
-      packs: Number.isNaN(packs) ? 0 : packs,
-    }).catch((saveError) => {
+    try {
+      await stockApi.updateOrderValue(session.token, {
+        shopId,
+        productId,
+        orderDate,
+        packs: Number(nextValue),
+      });
+    } catch (saveError) {
       setDashboardOrderValues((current) => ({ ...current, [fieldKey]: previousValue }));
       setError(errorMessage(saveError));
-    });
+    }
   };
 
   const renderDailyManagerTable = (rows: StockTableRow[]) => (
@@ -1325,17 +1339,13 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                       <View key={`${row.productId}:${date}`} style={styles.dailyDateSlot}>
                         <View style={[styles.dailyValueGroup, showsMgOrderAmount && styles.dailyGroupWithOrderAmount]}>
                           <Pressable style={[styles.cell, styles.dailyValueCell]} onPress={() => openEditCell(row, date)}>
-                            <Text style={styles.valueText}>{row.values[date] || '-'}</Text>
+                            <Text style={styles.valueText}>{decimalDraft(row.values[date] || '-')}</Text>
                           </Pressable>
                           <View style={[styles.cell, styles.dailyValueCell, styles.dailyOrderValueCell, usesMilkTones && styles.dashboardValueOrder]}>
-                            <TextInput
+                            <OrderQuantityInput
+                              activeCommit={activeOrderCommit}
                               value={orderPacksForDate(row.productId, orderDate)}
-                              onChangeText={(nextValue) => setDailyOrderValue(row.productId, orderDate, nextValue)}
-                              keyboardType="number-pad"
-                              style={styles.dashboardOrderInput}
-                              maxLength={MAX_ORDER_VALUE_LEN}
-                              placeholder="-"
-                              placeholderTextColor="#6d7d72"
+                              onCommit={(nextValue) => saveOrderCell(row.productId, orderDate, nextValue)}
                             />
                           </View>
                           {showsMgOrderAmount && (
@@ -1506,14 +1516,11 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                               dashboardValueToneStyle(column.tone),
                             ]}
                           >
-                            <TextInput
+                            <OrderQuantityInput
+                              activeCommit={activeOrderCommit}
                               value={value}
-                              onChangeText={(nextValue) => setOrderCellValue(row.productId, manualOrderKey, nextValue)}
-                              keyboardType="number-pad"
-                              style={[styles.dashboardOrderInput, styles.dashboardOrderInputExpanded]}
-                              maxLength={MAX_ORDER_VALUE_LEN}
-                              placeholder="-"
-                              placeholderTextColor="#6d7d72"
+                              expanded
+                              onCommit={(nextValue) => setOrderCellValue(row.productId, manualOrderKey, nextValue)}
                             />
                           </View>
                         </View>
@@ -1541,7 +1548,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                               }
                             }}
                           >
-                            <Text style={dashboardValueTextStyle(column)}>{value || '-'}</Text>
+                            <Text style={dashboardValueTextStyle(column)}>{decimalDraft(value || '-')}</Text>
                           </Pressable>
                         </View>
                       );
@@ -1557,7 +1564,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                             dashboardValueToneStyle(column.tone),
                           ]}
                         >
-                          <Text style={dashboardValueTextStyle(column)}>{value || '-'}</Text>
+                          <Text style={dashboardValueTextStyle(column)}>{decimalDraft(value || '-')}</Text>
                         </View>
                       </View>
                     );
@@ -1781,7 +1788,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
       <StatusBar style="dark" />
 
       {activeTab !== 'home' && activeTab !== 'more' && (
-        <SectionHeader title={sectionLabel} fontScale={fontScale} onBack={() => setActiveTab('home')} />
+        <SectionHeader title={sectionLabel} fontScale={fontScale} onBack={() => openTab('home')} />
       )}
 
       <View style={styles.contentWrap}>{renderContent()}</View>
@@ -1795,7 +1802,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
               accessibilityRole="tab"
               accessibilityState={{ selected: active }}
               style={[styles.bottomTabButton, tab.key === 'regulations' && styles.bottomTabButtonWide, active && styles.bottomTabButtonActive]}
-              onPress={() => setActiveTab(tab.key)}
+              onPress={() => openTab(tab.key)}
             >
               {tab.key === 'tasks' && hasUnreadTasks && <View style={styles.taskBadge} />}
               <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}
@@ -1867,7 +1874,9 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                   <Text style={styles.formLabel}>Вес упаковки, кг</Text>
                   <TextInput
                     value={newProductPackWeightKg}
-                    onChangeText={(value) => setNewProductPackWeightKg(sanitizeDecimalInput(value, 3))}
+                    onChangeText={(value) => {
+                      if (acceptsDecimalDraft(value, 6)) setNewProductPackWeightKg(value);
+                    }}
                     style={styles.modalInput}
                     placeholder="2.88"
                     placeholderTextColor="#7a8b7f"
@@ -1889,7 +1898,9 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                   <Text style={styles.formLabel}>Цена с НДС, руб</Text>
                   <TextInput
                     value={newProductUnitPriceRubVat}
-                    onChangeText={(value) => setNewProductUnitPriceRubVat(sanitizeDecimalInput(value, 2))}
+                    onChangeText={(value) => {
+                      if (acceptsDecimalDraft(value, 6, 2)) setNewProductUnitPriceRubVat(value);
+                    }}
                     style={styles.modalInput}
                     placeholder="68.61"
                     placeholderTextColor="#7a8b7f"
@@ -1948,21 +1959,33 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
             <Text style={styles.modalMeta}>
               {editingCell?.productName} · {editingCell ? `${formatWeekday(editingCell.date)}, ${formatDate(editingCell.date)}` : ''}
             </Text>
-            <TextInput
-              value={editingValue}
-              onChangeText={(value) => setEditingValue(sanitizeStockValue(value, maxCellValue))}
-              style={styles.modalInput}
-              placeholder={`0-${maxCellValue}`}
-              placeholderTextColor="#7a8b7f"
-              keyboardType="number-pad"
-              maxLength={String(maxCellValue).length}
-              autoFocus
-              returnKeyType="next"
-              blurOnSubmit={false}
-              onSubmitEditing={() => {
-                if (!savingEdit) void saveCell(true);
-              }}
-            />
+            <View style={styles.quantityInputRow}>
+              <TextInput
+                value={editingValue}
+                onChangeText={(value) => {
+                  if (acceptsDecimalDraft(value, String(maxCellValue).length)) setEditingValue(decimalDraft(value));
+                }}
+                style={[styles.modalInput, styles.quantityInput]}
+                placeholder={`0-${maxCellValue}`}
+                placeholderTextColor="#7a8b7f"
+                keyboardType="decimal-pad"
+                autoFocus
+                returnKeyType="next"
+                blurOnSubmit={false}
+                onSubmitEditing={() => {
+                  if (!savingEdit) void saveCell(true);
+                }}
+              />
+              <Pressable
+                style={[styles.modalInput, styles.decimalSeparatorButton]}
+                accessibilityRole="button"
+                accessibilityLabel="Ввести запятую"
+                onPress={() => setEditingValue((value) => /[.,]/.test(value) ? decimalDraft(value) : `${value || '0'},`)}
+                disabled={savingEdit}
+              >
+                <Text style={styles.decimalSeparatorText}>,</Text>
+              </Pressable>
+            </View>
             <View style={styles.modalActions}>
               <Pressable style={styles.modalCancelButton} onPress={() => setEditingCell(null)} disabled={savingEdit}>
                 <Text style={styles.modalCancelText}>Отмена</Text>
@@ -2018,7 +2041,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                       {item.inventoryPrice === null ? '—' : formatInventoryMoney(item.inventoryPrice)}
                     </Text>
                     <Text style={styles.previousInventoryNumber}>
-                      {item.quantity === null ? '—' : String(item.quantity)}
+                      {item.quantity === null ? '—' : decimalDraft(item.quantity)}
                     </Text>
                     <Text style={styles.previousInventoryNumber}>
                       {total === null ? '—' : formatInventoryMoney(total)}
@@ -2826,6 +2849,23 @@ const styles = StyleSheet.create({
     fontSize: 20,
     color: '#1f2f26',
     fontWeight: '500',
+  },
+  quantityInputRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  quantityInput: {
+    flex: 1,
+  },
+  decimalSeparatorButton: {
+    width: 52,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  decimalSeparatorText: {
+    color: '#1f2f26',
+    fontSize: 24,
+    fontWeight: '800',
   },
   productFieldsGrid: {
     gap: 10,

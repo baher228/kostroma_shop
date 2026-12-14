@@ -22,7 +22,7 @@ test('tablet can load a previous submitted snapshot and display its captured val
   assert.match(source, /stockApi\.previousInventorySubmission\(session\.token,[\s\S]*?beforeDate: inventoryDate/);
   assert.match(source, /previousInventory\?\.items\.length \? previousInventory\.items\.map/);
   assert.match(source, /item\.inventoryPrice \* item\.quantity/);
-  assert.match(source, /item\.quantity === null \? '—' : String\(item\.quantity\)/);
+  assert.match(source, /item\.quantity === null \? '—' : decimalDraft\(item\.quantity\)/);
 });
 
 test('admin inventory dates include the submission timestamp', async () => {
@@ -44,4 +44,6 @@ test('submitted inventory keeps the captured count and price even when draft val
   assert.deepEqual(inventoryHistoryCell('4', 100, captured, 'missing-price'), { quantity: 3, price: null, sum: null });
   assert.deepEqual(inventoryHistoryCell('4', 100, captured, 'new'), { quantity: '', price: null, sum: null });
   assert.deepEqual(inventoryHistoryCell('4', 100), { quantity: 4, price: 100, sum: 400 });
+  assert.deepEqual(inventoryHistoryCell('1,5', 100), { quantity: 1.5, price: 100, sum: 150 });
+  assert.deepEqual(inventoryHistoryCell('1.5', 100), { quantity: 1.5, price: 100, sum: 150 });
 });

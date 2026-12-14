@@ -19,6 +19,7 @@ import {
 import { sortProductsLikeImage } from '../constants/productOrdering';
 import { BusinessCategory, OrderSheet, OrderSheetRow, Session, Shop } from '../types/models';
 import { BusinessCategoryTabs } from './BusinessCategoryTabs';
+import { decimalDraft, roundQuantity } from '../../../shared/decimal-input';
 
 type OrderSheetPanelProps = {
   session: Session;
@@ -232,7 +233,7 @@ export const OrderSheetPanel = ({ session }: OrderSheetPanelProps) => {
   const rowValue = (row: OrderSheetRow, shopId: string): number => row.shopValues[shopId] ?? 0;
 
   const machineTotal = (row: OrderSheetRow, shops: Shop[]): number =>
-    shops.reduce((sum, shop) => sum + rowValue(row, shop.id), 0);
+    roundQuantity(shops.reduce((sum, shop) => sum + rowValue(row, shop.id), 0));
   const machineWeight = (rows: OrderSheetRow[], shops: Shop[]): number =>
     Math.round(rows.reduce((sum, row) => sum + machineTotal(row, shops) * (row.packWeightKg ?? 0), 0) * 100) / 100;
 
@@ -260,11 +261,11 @@ export const OrderSheetPanel = ({ session }: OrderSheetPanelProps) => {
       <View key={`${row.productId}:${group.machineNumber}`} style={styles.machineGroup}>
         {group.shops.map((shop) => (
           <View key={cellKey(row.productId, shop.id)} style={[styles.cell, styles.shopCol, styles.editCell]}>
-            <Text style={styles.valueText}>{rowValue(row, shop.id) || ''}</Text>
+            <Text style={styles.valueText}>{decimalDraft(rowValue(row, shop.id) || '')}</Text>
           </View>
         ))}
         <View style={[styles.cell, styles.totalCol, styles.totalCellBg]}>
-          <Text style={styles.totalValueText}>{total || ''}</Text>
+          <Text style={styles.totalValueText}>{decimalDraft(total || '')}</Text>
         </View>
         <View style={[styles.cell, styles.weightCol, styles.totalCellBg]}>
           <Text style={styles.weightValueText}>{weight}</Text>

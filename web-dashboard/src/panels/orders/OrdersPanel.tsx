@@ -21,6 +21,7 @@ import { makeXlsxBlob, xlsxColumnName, type XlsxCell } from '../../export/xlsx';
 import { sortProductsLikeImage } from '../../productOrdering';
 import { formatWeight, messageOf } from '../../shared/format';
 import type { BusinessCategory, OrderSheet, OrderSheetRow, ProductCategory, Session, Shop } from '../../types';
+import { decimalDraft, roundQuantity } from '../../../../shared/decimal-input';
 
 const nextOrderDateForCategory = (category: BusinessCategory): string => {
   const today = todayDateKey();
@@ -150,7 +151,7 @@ export const OrdersPanel = ({ session }: { session: Session }) => {
 
   const rowValue = (row: OrderSheetRow, shopId: string): number => row.shopValues[shopId] ?? 0;
   const machineTotal = (row: OrderSheetRow, shops: Shop[]): number =>
-    shops.reduce((sum, shop) => sum + rowValue(row, shop.id), 0);
+    roundQuantity(shops.reduce((sum, shop) => sum + rowValue(row, shop.id), 0));
   const machineWeight = (rows: OrderSheetRow[], shops: Shop[]): number =>
     Math.round(rows.reduce((sum, row) => sum + machineTotal(row, shops) * (row.packWeightKg ?? 0), 0) * 100) / 100;
 
@@ -357,10 +358,10 @@ export const OrdersPanel = ({ session }: { session: Session }) => {
                         const value = rowValue(row, shop.id);
                         return [
                           <td key={`${row.productId}:${shop.id}:name`} className="pair-name-col product-name">{row.productName}</td>,
-                          <td key={`${row.productId}:${shop.id}`} className="number-cell">{value || ''}</td>,
+                          <td key={`${row.productId}:${shop.id}`} className="number-cell">{decimalDraft(value || '')}</td>,
                         ];
                       })}
-                      <td className="number-cell total-col">{machineTotal(row, pairedShops)}</td>
+                      <td className="number-cell total-col">{decimalDraft(machineTotal(row, pairedShops))}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -396,9 +397,9 @@ export const OrdersPanel = ({ session }: { session: Session }) => {
                       return [
                         ...group.shops.map((shop) => {
                           const value = rowValue(row, shop.id);
-                          return <td key={`${row.productId}:${shop.id}`} className="number-cell">{value || ''}</td>;
+                          return <td key={`${row.productId}:${shop.id}`} className="number-cell">{decimalDraft(value || '')}</td>;
                         }),
-                        <td key={`${row.productId}:${group.machineNumber}:total`} className="number-cell total-cell">{total || ''}</td>,
+                        <td key={`${row.productId}:${group.machineNumber}:total`} className="number-cell total-cell">{decimalDraft(total || '')}</td>,
                         <td key={`${row.productId}:${group.machineNumber}:weight`} className="number-cell weight-cell">
                           {formatWeight(total, row.packWeightKg)}
                         </td>,

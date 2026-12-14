@@ -30,15 +30,14 @@ import {
   productReferenceLabel,
   productToForm,
   type ProductForm,
-  sanitizeOrderValue,
-  sanitizeStock,
 } from '../../domain/inventory/dashboard';
 import { inventoryHistoryCell } from '../../domain/inventory/history';
-import { intOrZero, messageOf, normalizeText, numberOrZero } from '../../shared/format';
+import { intOrZero, messageOf, normalizeText } from '../../shared/format';
 import type { InventorySnapshotItem, Product, ProductCategory, ProductPayload, Session, Shop, StockTable } from '../../types';
 import type { BusinessCategory } from '../../types';
 import { isBreadSectionBreakProduct, managerProductName } from '../../../../shared/product-display';
 import { mgOrderAmount } from '../../../../shared/mg-order-amount';
+import { acceptsDecimalDraft, decimalDraft, normalizeQuantity, parseDecimal } from '../../../../shared/decimal-input';
 import { sortProductsLikeImage } from '../../productOrdering';
 
 type LoadedWeekRange = {
@@ -183,57 +182,66 @@ const handleGridKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
   }
 };
 
-const StockCellInput = ({
+const QuantityCellInput = ({
   value,
   gridCol,
   label,
+  max = 50,
+  className = 'stock-cell-input',
   onCommit,
 }: {
   value: string;
   gridCol: string;
   label: string;
-  onCommit: (value: string) => void;
+  max?: number;
+  className?: string;
+  onCommit: (value: string) => Promise<boolean>;
 }) => {
-  const [draft, setDraft] = useState(value);
-  const committed = useRef(value);
-  const focused = useRef(false);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
 
-  useEffect(() => {
-    committed.current = value;
-    if (!focused.current) setDraft(value);
-  }, [value]);
-
-  const commit = () => {
-    if (draft === committed.current) return;
-    committed.current = draft;
-    onCommit(draft);
+  const commit = async () => {
+    if (draft === null || savingRef.current) return;
+    const normalized = normalizeQuantity(draft, max);
+    if (normalized === value) {
+      setDraft(null);
+      return;
+    }
+    savingRef.current = true;
+    setSaving(true);
+    setDraft(decimalDraft(normalized));
+    try {
+      await onCommit(normalized);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+      setDraft(null);
+    }
   };
 
   return (
     <input
-      className="dashboard-order-input stock-cell-input"
+      className={`dashboard-order-input ${className}`}
       data-grid-col={gridCol}
       aria-label={label}
-      inputMode="numeric"
-      value={draft}
+      inputMode="decimal"
+      value={draft ?? decimalDraft(value)}
+      readOnly={saving}
       placeholder="-"
-      maxLength={2}
-      onFocus={(event) => {
-        focused.current = true;
-        event.currentTarget.select();
+      onFocus={(event) => event.currentTarget.select()}
+      onBlur={() => void commit()}
+      onChange={(event) => {
+        const value = event.target.value;
+        if (acceptsDecimalDraft(value, String(Math.trunc(max)).length)) setDraft(value);
       }}
-      onBlur={() => {
-        focused.current = false;
-        commit();
-      }}
-      onChange={(event) => setDraft(sanitizeStock(event.target.value))}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.preventDefault();
-          setDraft(committed.current);
+          if (!savingRef.current) setDraft(null);
           return;
         }
-        if (event.key === 'Enter' || event.key === 'ArrowDown' || event.key === 'ArrowUp') commit();
+        if (event.key === 'Enter' || event.key === 'ArrowDown' || event.key === 'ArrowUp') void commit();
         handleGridKeyDown(event);
       }}
     />
@@ -241,6 +249,7 @@ const StockCellInput = ({
 };
 
 const INVENTORY_HISTORY_DAYS = 365;
+const MAX_ORDER_PACKS = 10 ** MAX_ORDER_VALUE_LEN - 0.001;
 
 const inventoryFetchRange = () => {
   const today = toDateKey(new Date());
@@ -571,20 +580,31 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
       orderPacks: orderPacksForDate,
     });
 
-  const setOrderCellValue = (productId: string, key: DashboardManualOrderKey, value: string, weeks = dashboardWeeks) => {
+  const setOrderCellValue = async (productId: string, key: DashboardManualOrderKey, value: string, weeks = dashboardWeeks) => {
     const date = orderDateForKey(key, weeks);
+    return date ? saveOrderCell(productId, date, value) : false;
+  };
+
+  const saveOrderCell = async (productId: string, date: string, value: string) => {
     if (!date || !selectedShopId) {
-      return;
+      return false;
     }
-    const nextValue = sanitizeOrderValue(value);
-    setOrderValues((current) => ({ ...current, [`${productId}:${date}`]: nextValue }));
-    const packs = nextValue ? Number.parseInt(nextValue, 10) : 0;
-    void api.stock.updateOrderValue(session.token, {
-      shopId: selectedShopId,
-      productId,
-      orderDate: date,
-      packs: Number.isNaN(packs) ? 0 : packs,
-    }).catch((err) => setError(messageOf(err)));
+    const key = `${productId}:${date}`;
+    const previous = orderValues[key] ?? '';
+    setOrderValues((current) => ({ ...current, [key]: value }));
+    try {
+      await api.stock.updateOrderValue(session.token, {
+        shopId: selectedShopId,
+        productId,
+        orderDate: date,
+        packs: Number(value),
+      });
+      return true;
+    } catch (err) {
+      setOrderValues((current) => current[key] === value ? { ...current, [key]: previous } : current);
+      setError(messageOf(err));
+      return false;
+    }
   };
 
   const currentStockDateForColumn = (key: DashboardColumnKey, weeks = dashboardWeeks): string | undefined => {
@@ -599,14 +619,13 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
 
   const updateCalendarCell = (productId: string, date: string, value: string) => {
     setTable((current) => current
-      ? { ...current, rows: current.rows.map((row) => row.productId === productId ? { ...row, values: { ...row.values, [date]: sanitizeStock(value) } } : row) }
+      ? { ...current, rows: current.rows.map((row) => row.productId === productId ? { ...row, values: { ...row.values, [date]: value } } : row) }
       : current);
   };
 
   const saveInventoryPrice = async (productId: string, raw: string) => {
-    const normalized = raw.trim().replace(',', '.');
-    const price = normalized === '' ? null : Number.parseFloat(normalized);
-    if (price !== null && (Number.isNaN(price) || price < 0)) {
+    const price = parseDecimal(raw);
+    if (raw.trim() !== '' && (price === null || price < 0)) {
       setError('Цена должна быть числом.');
       return;
     }
@@ -624,14 +643,15 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
 
   const saveStockCell = async (productId: string, date: string, value: string) => {
     if (!selectedShopId) {
-      return;
+      return false;
     }
     try {
-      const sanitized = sanitizeStock(value);
-      await api.stock.updateValue(session.token, { shopId: selectedShopId, productId, date, value: sanitized, kind: valueKind });
-      updateCalendarCell(productId, date, sanitized);
+      await api.stock.updateValue(session.token, { shopId: selectedShopId, productId, date, value, kind: valueKind });
+      updateCalendarCell(productId, date, value);
+      return true;
     } catch (err) {
       setError(messageOf(err));
+      return false;
     }
   };
 
@@ -664,12 +684,28 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
     if (!editingProduct) return;
     setProductSaveError('');
     try {
-      const original = { ...productToForm(editingProduct), orderQuantum: editingProduct.orderQuantum ?? null };
-      const next = productFormPayload(editForm);
+      const untouchedMissingWeight = editingProduct.packWeightKg == null && editForm.packWeightKg === '';
+      const untouchedMissingPrice = editingProduct.unitPriceRubVat == null && editForm.unitPriceRubVat === '';
+      const original = {
+        ...productToForm(editingProduct),
+        packWeightKg: editingProduct.packWeightKg,
+        unitPriceRubVat: editingProduct.unitPriceRubVat,
+        orderQuantum: editingProduct.orderQuantum ?? null,
+      };
+      const next = productFormPayload({
+        ...editForm,
+        packWeightKg: untouchedMissingWeight ? '1' : editForm.packWeightKg,
+      });
+      const { packWeightKg, unitPriceRubVat, ...otherFields } = next;
+      const editedFields = {
+        ...otherFields,
+        ...(untouchedMissingWeight ? {} : { packWeightKg }),
+        ...(untouchedMissingPrice ? {} : { unitPriceRubVat }),
+      };
       const changes = Object.fromEntries(
-        (Object.keys(next) as (keyof ProductPayload)[])
-          .filter((key) => next[key] !== original[key])
-          .map((key) => [key, next[key]]),
+        (Object.keys(editedFields) as (keyof ProductPayload)[])
+          .filter((key) => editedFields[key] !== original[key])
+          .map((key) => [key, editedFields[key]]),
       ) as Partial<ProductPayload>;
       if (Object.keys(changes).length === 0) {
         setEditingProduct(null);
@@ -895,15 +931,13 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
                       const manualOrderKey = column.key;
                       return (
                         <td key={`${weekStart}:${column.key}`} className={cellClassName}>
-                          <input
-                            className="dashboard-order-input"
-                            data-grid-col={`${weekStart}:${column.key}`}
+                          <QuantityCellInput
+                            className=""
+                            gridCol={`${weekStart}:${column.key}`}
+                            label={`Заказ: ${row.name}, ${dashboardHeaderSubtitle(weeks, column)}`}
                             value={value}
-                            maxLength={MAX_ORDER_VALUE_LEN}
-                            placeholder="-"
-                            onFocus={(event) => event.currentTarget.select()}
-                            onKeyDown={handleGridKeyDown}
-                            onChange={(event) => setOrderCellValue(row.productId, manualOrderKey, event.target.value, weeks)}
+                            max={MAX_ORDER_PACKS}
+                            onCommit={(nextValue) => setOrderCellValue(row.productId, manualOrderKey, nextValue, weeks)}
                           />
                         </td>
                       );
@@ -913,11 +947,11 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
                       return (
                         <td key={`${weekStart}:${column.key}`} className={cellClassName}>
                           {date ? (
-                            <StockCellInput
+                            <QuantityCellInput
                               value={value}
                               gridCol={`${weekStart}:${column.key}`}
                               label={`${row.name}, ${formatDateLabel(date)}`}
-                              onCommit={(nextValue) => void saveStockCell(row.productId, date, nextValue)}
+                              onCommit={(nextValue) => saveStockCell(row.productId, date, nextValue)}
                             />
                           ) : (
                             <span className="dashboard-cell-value dashboard-stock-value">{value || '-'}</span>
@@ -1029,7 +1063,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
                   const { quantity, price, sum } = cellForInventoryDate(row, date);
                   return (
                     <React.Fragment key={date}>
-                      <td className="inventory-date-start inventory-value-cell">{quantity}</td>
+                      <td className="inventory-date-start inventory-value-cell">{decimalDraft(quantity)}</td>
                       <td className="inventory-value-cell" title={price === null ? undefined : `Цена: ${formatInventoryMoney(price)}`}>{sum === null ? '' : formatInventoryMoney(sum)}</td>
                     </React.Fragment>
                   );
@@ -1138,34 +1172,22 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
                   return (
                     <React.Fragment key={`${row.productId}:${date}`}>
                       <td>
-                        <StockCellInput
+                        <QuantityCellInput
                           value={row.values[date] ?? ''}
                           gridCol={`stock:${date}`}
                           label={`${row.name}, ${formatDateLabel(date)}`}
-                          onCommit={(nextValue) => void saveStockCell(row.productId, date, nextValue)}
+                          onCommit={(nextValue) => saveStockCell(row.productId, date, nextValue)}
                         />
                       </td>
                       {showsMarkdownColumns && <td className="markdown-col">{markdownFor(row.productId, date) || '-'}</td>}
                       <td className={usesMilkTones ? 'dashboard-value-order' : undefined}>
-                        <input
-                          className="dashboard-order-input"
-                          data-grid-col={`order:${date}`}
+                        <QuantityCellInput
+                          className=""
+                          gridCol={`order:${date}`}
+                          label={`Заказ: ${row.name}, ${formatDateShort(orderDate)}`}
                           value={orderPacksForDate(row.productId, orderDate)}
-                          maxLength={MAX_ORDER_VALUE_LEN}
-                          placeholder="-"
-                          onFocus={(event) => event.currentTarget.select()}
-                          onKeyDown={handleGridKeyDown}
-                          onChange={(event) => {
-                            const nextValue = sanitizeOrderValue(event.target.value);
-                            setOrderValues((current) => ({ ...current, [`${row.productId}:${orderDate}`]: nextValue }));
-                            const packs = nextValue ? Number.parseInt(nextValue, 10) : 0;
-                            void api.stock.updateOrderValue(session.token, {
-                              shopId: selectedShopId,
-                              productId: row.productId,
-                              orderDate,
-                              packs: Number.isNaN(packs) ? 0 : packs,
-                            }).catch((err) => setError(messageOf(err)));
-                          }}
+                          max={MAX_ORDER_PACKS}
+                          onCommit={(nextValue) => saveOrderCell(row.productId, orderDate, nextValue)}
                         />
                       </td>
                       {showsMgOrderAmount && <td className="dashboard-value-neutral">{mgOrderAmount(row.orderQuantum, orderPacksForDate(row.productId, orderDate)) || '-'}</td>}
@@ -1262,12 +1284,12 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
             </div>
             <input placeholder="Тип упаковки" value={form.packType} onChange={(event) => setForm({ ...form, packType: event.target.value })} />
             <NumberInput label="Штук в упаковке" value={form.unitsInPack} onChange={(value) => setForm({ ...form, unitsInPack: intOrZero(value) })} />
-            <NumberInput label="Вес упаковки, кг" value={form.packWeightKg} onChange={(value) => setForm({ ...form, packWeightKg: numberOrZero(value) })} />
+            <input aria-label="Вес упаковки, кг" placeholder="Вес упаковки, кг" inputMode="decimal" value={form.packWeightKg} onChange={(event) => setForm({ ...form, packWeightKg: event.target.value })} />
             {activeBusinessCategory === 'Деликатесы' && (
               <OrderQuantumInput value={form.orderQuantum} onChange={(orderQuantum) => setForm({ ...form, orderQuantum })} />
             )}
             <NumberInput label="Срок годности, дней" value={form.shelfLifeDays} onChange={(value) => setForm({ ...form, shelfLifeDays: intOrZero(value) })} />
-            <NumberInput label="Цена с НДС, руб" value={form.unitPriceRubVat} onChange={(value) => setForm({ ...form, unitPriceRubVat: numberOrZero(value) })} />
+            <input aria-label="Цена с НДС, руб" placeholder="Цена с НДС, руб" inputMode="decimal" value={form.unitPriceRubVat} onChange={(event) => setForm({ ...form, unitPriceRubVat: event.target.value })} />
             <NumberInput label="Минимальный остаток" value={form.minStockUnits} onChange={(value) => setForm({ ...form, minStockUnits: intOrZero(value) })} />
             <NumberInput label="Максимальный остаток" value={form.maxStockUnits} onChange={(value) => setForm({ ...form, maxStockUnits: intOrZero(value) })} />
             <div className="modal-actions">
@@ -1289,12 +1311,12 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
             </select></label>
             <label className="product-edit-field"><span>Тип упаковки</span><input placeholder="Тип упаковки" value={editForm.packType} onChange={(event) => setEditForm({ ...editForm, packType: event.target.value })} /></label>
             <label className="product-edit-field"><span>Штук в упаковке</span><NumberInput label="Штук в упаковке" value={editForm.unitsInPack} onChange={(value) => setEditForm({ ...editForm, unitsInPack: intOrZero(value) })} /></label>
-            <label className="product-edit-field"><span>Вес упаковки, кг</span><NumberInput label="Вес упаковки, кг" value={editForm.packWeightKg} onChange={(value) => setEditForm({ ...editForm, packWeightKg: numberOrZero(value) })} /></label>
+            <label className="product-edit-field"><span>Вес упаковки, кг</span><input inputMode="decimal" value={editForm.packWeightKg} onChange={(event) => setEditForm({ ...editForm, packWeightKg: event.target.value })} /></label>
             {editForm.businessCategory === 'Деликатесы' && (
               <OrderQuantumInput value={editForm.orderQuantum} onChange={(orderQuantum) => setEditForm({ ...editForm, orderQuantum })} />
             )}
             <label className="product-edit-field"><span>Срок годности, дней</span><NumberInput label="Срок годности, дней" value={editForm.shelfLifeDays} onChange={(value) => setEditForm({ ...editForm, shelfLifeDays: intOrZero(value) })} /></label>
-            <label className="product-edit-field"><span>Цена с НДС, руб</span><NumberInput label="Цена с НДС, руб" value={editForm.unitPriceRubVat} onChange={(value) => setEditForm({ ...editForm, unitPriceRubVat: numberOrZero(value) })} /></label>
+            <label className="product-edit-field"><span>Цена с НДС, руб</span><input inputMode="decimal" value={editForm.unitPriceRubVat} onChange={(event) => setEditForm({ ...editForm, unitPriceRubVat: event.target.value })} /></label>
             <label className="product-edit-field"><span>Минимальный остаток</span><NumberInput label="Минимальный остаток" value={editForm.minStockUnits} onChange={(value) => setEditForm({ ...editForm, minStockUnits: intOrZero(value) })} /></label>
             <label className="product-edit-field"><span>Максимальный остаток</span><NumberInput label="Максимальный остаток" value={editForm.maxStockUnits} onChange={(value) => setEditForm({ ...editForm, maxStockUnits: intOrZero(value) })} /></label>
             <small className="product-edit-note">Изменения применяются во всех магазинах.</small>

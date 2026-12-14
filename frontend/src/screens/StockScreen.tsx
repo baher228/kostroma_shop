@@ -135,20 +135,30 @@ const sanitizeIntegerInput = (raw: string, maxLength = 6): string => raw.replace
 const OrderQuantityInput = ({ value, expanded, onCommit }: {
   value: string;
   expanded?: boolean;
-  onCommit: (value: string) => void;
+  onCommit: (value: string) => Promise<void>;
 }) => {
   const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  useBlockAutoAppUpdate(draft !== null || saving);
+
   return (
     <TextInput
       value={draft ?? decimalDraft(value)}
+      editable={!saving}
       onChangeText={(next) => {
         if (acceptsDecimalDraft(next, MAX_ORDER_VALUE_LEN)) setDraft(decimalDraft(next));
       }}
-      onEndEditing={() => {
+      onEndEditing={async () => {
         if (draft === null) return;
         const next = normalizeQuantity(draft, MAX_ORDER_PACKS);
         setDraft(null);
-        if (next !== value) onCommit(next);
+        if (next === value) return;
+        setSaving(true);
+        try {
+          await onCommit(next);
+        } finally {
+          setSaving(false);
+        }
       }}
       keyboardType="decimal-pad"
       style={[styles.dashboardOrderInput, expanded && styles.dashboardOrderInputExpanded]}
@@ -606,9 +616,9 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
     return dashboardOrderValues[`${productId}:${date}`] ?? '';
   };
 
-  const setOrderCellValue = (productId: string, key: DashboardManualOrderKey, value: string) => {
+  const setOrderCellValue = async (productId: string, key: DashboardManualOrderKey, value: string) => {
     const date = orderDateForKey(key);
-    if (date) saveOrderCell(productId, date, value);
+    if (date) await saveOrderCell(productId, date, value);
   };
 
   const orderPacksForDate = (productId: string, date?: string): string => {
@@ -1221,21 +1231,23 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
     return computeDashboardSold(row.values[previousDate], deliveryUnits, row.values[date]);
   };
 
-  const saveOrderCell = (productId: string, orderDate: string, nextValue: string) => {
+  const saveOrderCell = async (productId: string, orderDate: string, nextValue: string) => {
     const shopId = selectedShopId;
     if (!shopId) return;
     const fieldKey = `${productId}:${orderDate}`;
     const previousValue = dashboardOrderValues[fieldKey] ?? '';
     setDashboardOrderValues((current) => ({ ...current, [fieldKey]: nextValue }));
-    void stockApi.updateOrderValue(session.token, {
-      shopId,
-      productId,
-      orderDate,
-      packs: Number(nextValue),
-    }).catch((saveError) => {
+    try {
+      await stockApi.updateOrderValue(session.token, {
+        shopId,
+        productId,
+        orderDate,
+        packs: Number(nextValue),
+      });
+    } catch (saveError) {
       setDashboardOrderValues((current) => ({ ...current, [fieldKey]: previousValue }));
       setError(errorMessage(saveError));
-    });
+    }
   };
 
   const renderDailyManagerTable = (rows: StockTableRow[]) => (

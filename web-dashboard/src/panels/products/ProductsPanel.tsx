@@ -197,27 +197,26 @@ const QuantityCellInput = ({
   className?: string;
   onCommit: (value: string) => Promise<boolean>;
 }) => {
-  const [draft, setDraft] = useState(() => decimalDraft(value));
+  const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
-  const focused = useRef(false);
-
-  useEffect(() => {
-    if (!focused.current) setDraft(decimalDraft(value));
-  }, [value]);
 
   const commit = async () => {
-    if (savingRef.current) return;
+    if (draft === null || savingRef.current) return;
     const normalized = normalizeQuantity(draft, max);
-    setDraft(decimalDraft(normalized));
-    if (normalized === value) return;
+    if (normalized === value) {
+      setDraft(null);
+      return;
+    }
     savingRef.current = true;
     setSaving(true);
+    setDraft(decimalDraft(normalized));
     try {
-      if (!(await onCommit(normalized))) setDraft(decimalDraft(value));
+      await onCommit(normalized);
     } finally {
       savingRef.current = false;
       setSaving(false);
+      setDraft(null);
     }
   };
 
@@ -227,17 +226,11 @@ const QuantityCellInput = ({
       data-grid-col={gridCol}
       aria-label={label}
       inputMode="decimal"
-      value={draft}
+      value={draft ?? decimalDraft(value)}
       readOnly={saving}
       placeholder="-"
-      onFocus={(event) => {
-        focused.current = true;
-        event.currentTarget.select();
-      }}
-      onBlur={() => {
-        focused.current = false;
-        void commit();
-      }}
+      onFocus={(event) => event.currentTarget.select()}
+      onBlur={() => void commit()}
       onChange={(event) => {
         const value = event.target.value;
         if (acceptsDecimalDraft(value, String(Math.trunc(max)).length)) setDraft(value);
@@ -245,7 +238,7 @@ const QuantityCellInput = ({
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.preventDefault();
-          if (!savingRef.current) setDraft(decimalDraft(value));
+          if (!savingRef.current) setDraft(null);
           return;
         }
         if (event.key === 'Enter' || event.key === 'ArrowDown' || event.key === 'ArrowUp') void commit();
@@ -596,6 +589,9 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
     if (!date || !selectedShopId) {
       return false;
     }
+    const key = `${productId}:${date}`;
+    const previous = orderValues[key] ?? '';
+    setOrderValues((current) => ({ ...current, [key]: value }));
     try {
       await api.stock.updateOrderValue(session.token, {
         shopId: selectedShopId,
@@ -603,9 +599,9 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
         orderDate: date,
         packs: Number(value),
       });
-      setOrderValues((current) => ({ ...current, [`${productId}:${date}`]: value }));
       return true;
     } catch (err) {
+      setOrderValues((current) => current[key] === value ? { ...current, [key]: previous } : current);
       setError(messageOf(err));
       return false;
     }

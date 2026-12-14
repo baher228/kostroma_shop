@@ -569,12 +569,37 @@ const priceColumnFor = (kind: CountValueKind): string =>
 const valuesTableFor = (kind: StockValueKind | undefined): string =>
   kind === 'inventory' ? 'inventory_values' : kind === 'markdown' ? 'markdown_values' : 'stock_values';
 
+// Page by actual count dates so gaps in the archive never produce empty pages.
+const inventoryPeriods = async (shopId: string, category: BusinessCategory, kind: CountValueKind) => {
+  const result = await opsDb.query<DateRange>(
+    `
+      WITH count_dates AS (
+        SELECT day_date FROM inventory_submissions
+        WHERE shop_id = $1 AND business_category = $2 AND kind = $3
+        UNION
+        SELECT day_date FROM inventory_counts
+        WHERE shop_id = $1 AND business_category = $2 AND kind = $3
+        UNION
+        SELECT v.day_date FROM ${valuesTableFor(kind)} v
+        JOIN stock_products p ON p.id = v.product_id
+        WHERE v.shop_id = $1 AND p.business_category = $2
+      ), numbered AS (
+        SELECT day_date, (ROW_NUMBER() OVER (ORDER BY day_date DESC) - 1) / 30 AS page
+        FROM count_dates
+      )
+      SELECT MIN(day_date)::text AS "from", MAX(day_date)::text AS "to"
+      FROM numbered GROUP BY page ORDER BY page;
+    `,
+    [shopId, category, kind],
+  );
+  return result.rows;
+};
+
 export const getStockTable = async (
   viewer: OpsTokenClaims,
-  params: { shopId?: string; businessCategory?: BusinessCategory; from?: string; to?: string; range?: 'week' | 'year'; kind?: StockValueKind },
+  params: { shopId?: string; businessCategory?: BusinessCategory; from?: string; to?: string; range?: 'week' | 'year'; kind?: StockValueKind; historyPage?: number },
 ): Promise<StockTable | null> => {
   const valuesTable = valuesTableFor(params.kind);
-  const range = resolveRequestedRange(viewer, params);
   const businessCategory =
     params.businessCategory && BUSINESS_CATEGORIES.includes(params.businessCategory) ? params.businessCategory : DEFAULT_BUSINESS_CATEGORY;
   const shop = await resolveRequestedShop(viewer, params.shopId);
@@ -583,7 +608,11 @@ export const getStockTable = async (
   }
 
   const isInventory = isCountKind(params.kind);
-  const countKind = isInventory ? params.kind : 'inventory';
+  const countKind = isCountKind(params.kind) ? params.kind : 'inventory';
+  const periods = viewer.role === 'manager' && isInventory && params.historyPage !== undefined
+    ? await inventoryPeriods(shop.id, businessCategory, countKind)
+    : undefined;
+  const range = periods?.[params.historyPage ?? 0] ?? periods?.[0] ?? resolveRequestedRange(viewer, params);
   const [productsResult, valuesResult, dashboardOverridesResult, subcategoriesResult] = await Promise.all([
     opsDb.query<ProductDbRow>(
       `
@@ -672,7 +701,20 @@ export const getStockTable = async (
     }
   }
   const inventorySubmissions: NonNullable<StockTable['inventorySubmissions']> = {};
-  if (isInventory) {
+  const inventoryHistory = periods ? { periods, submissions: [] as InventorySubmission[] } : undefined;
+  if (inventoryHistory) {
+    const result = await opsDb.query<InventorySubmissionDbRow>(
+      `
+        SELECT id, day_date::text AS day_date, submitted_at, snapshot
+        FROM inventory_submissions
+        WHERE shop_id = $1 AND business_category = $2 AND kind = $3
+          AND day_date BETWEEN $4::date AND $5::date
+        ORDER BY day_date DESC, submitted_at DESC, id DESC;
+      `,
+      [shop.id, businessCategory, countKind, range.from, range.to],
+    );
+    inventoryHistory.submissions = result.rows.map(mapInventorySubmission);
+  } else if (isInventory) {
     const submissionsResult = await opsDb.query<Pick<InventorySubmissionDbRow, 'day_date' | 'submitted_at'> & { snapshot: InventorySubmission['items'] | null }>(
       `
         SELECT DISTINCT ON (day_date)
@@ -696,10 +738,11 @@ export const getStockTable = async (
       };
     }
   }
-  const dates = isInventory && viewer.role === 'manager' && !(params.from && params.to && params.from === params.to)
+  const dates = isInventory && viewer.role === 'manager' && (inventoryHistory || !(params.from && params.to && params.from === params.to))
     ? [...new Set([
         ...Object.keys(inventoryCounts),
         ...Object.keys(inventorySubmissions),
+        ...(inventoryHistory?.submissions.map((submission) => submission.dayDate) ?? []),
         ...valuesResult.rows.filter((item: ValueDbRow) => productIds.has(item.product_id)).map((item: ValueDbRow) => item.day_date),
       ])].sort()
     : buildDateRange(range.from, range.to);
@@ -754,6 +797,7 @@ export const getStockTable = async (
     rows,
     ...(isInventory ? { inventoryCounts } : {}),
     ...(isInventory ? { inventorySubmissions } : {}),
+    ...(inventoryHistory ? { inventoryHistory } : {}),
   };
 };
 

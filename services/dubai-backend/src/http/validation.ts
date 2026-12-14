@@ -177,6 +177,7 @@ export const listStockTableQuerySchema = z.object({
   from: dateKeySchema.optional(),
   to: dateKeySchema.optional(),
   range: z.enum(['week', 'year']).optional(),
+  historyPage: z.coerce.number().int().nonnegative().safe().optional(),
   kind: stockValueKindSchema,
 });
 

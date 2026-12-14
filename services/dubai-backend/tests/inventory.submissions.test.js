@@ -58,6 +58,47 @@ test('inventory and markdown read and update independent product prices, includi
   }
 });
 
+test('manager archive reads older periods and returns every same-day submission', async () => {
+  const { listStockTableQuerySchema } = require('../dist/http/validation');
+  const { getStockTable } = require('../dist/repositories/stockRepository');
+  const { opsDb } = require('../dist/db/opsDb');
+  const oldQuery = opsDb.query;
+  const periods = [
+    { from: '2025-07-01', to: '2025-07-30' },
+    { from: '2018-01-01', to: '2020-03-01' },
+  ];
+  const params = listStockTableQuerySchema.parse({
+    shopId: 'shop_a', businessCategory: 'Молоко', kind: 'inventory', historyPage: '1',
+  });
+  opsDb.query = async (sql, args) => {
+    if (sql.includes('FROM shops')) return { rows: [{ id: 'shop_a', name: 'A', machine_number: 1 }] };
+    if (sql.includes('WITH count_dates')) {
+      assert.deepEqual(args, ['shop_a', 'Молоко', 'inventory']);
+      return { rows: periods };
+    }
+    if (sql.includes('FROM inventory_submissions')) {
+      assert.doesNotMatch(sql, /DISTINCT ON/);
+      assert.match(sql, /ORDER BY day_date DESC, submitted_at DESC, id DESC/);
+      assert.deepEqual(args, ['shop_a', 'Молоко', 'inventory', periods[1].from, periods[1].to]);
+      return { rows: [2, 1].map((id) => ({
+        id, day_date: periods[1].from, submitted_at: '2018-01-01T10:00:00Z', snapshot: [],
+      })) };
+    }
+    if (sql.includes('FROM inventory_counts')) {
+      return { rows: [{ day_date: periods[1].to, counted_at: '2020-03-01T10:00:00Z' }] };
+    }
+    return { rows: [] };
+  };
+  try {
+    const table = await getStockTable({ role: 'manager' }, params);
+    assert.deepEqual(table.dates, [periods[1].from, periods[1].to]);
+    assert.deepEqual(table.inventoryHistory.periods, periods);
+    assert.deepEqual(table.inventoryHistory.submissions.map((item) => item.id), ['2', '1']);
+  } finally {
+    opsDb.query = oldQuery;
+  }
+});
+
 test('inventory submissions snapshot selected day and return the latest earlier submission', async () => {
   const captured = [];
   const opsDbPath = require.resolve('../dist/db/opsDb');

@@ -1,5 +1,5 @@
 ﻿import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -132,34 +132,47 @@ const inventorySumFor = (price: number | null | undefined, quantity: string): nu
 
 const sanitizeIntegerInput = (raw: string, maxLength = 6): string => raw.replace(/[^0-9]/g, '').slice(0, maxLength);
 
-const OrderQuantityInput = ({ value, expanded, onCommit }: {
+type CommitOrderDraft = () => Promise<void>;
+
+const OrderQuantityInput = ({ value, expanded, onCommit, activeCommit }: {
   value: string;
   expanded?: boolean;
   onCommit: (value: string) => Promise<void>;
+  activeCommit: RefObject<CommitOrderDraft | null>;
 }) => {
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const draftCommit = useRef<CommitOrderDraft | null>(null);
   useBlockAutoAppUpdate(draft !== null || saving);
+
+  useEffect(() => () => {
+    void draftCommit.current?.();
+  }, []);
 
   return (
     <TextInput
       value={draft ?? decimalDraft(value)}
       editable={!saving}
       onChangeText={(next) => {
-        if (acceptsDecimalDraft(next, MAX_ORDER_VALUE_LEN)) setDraft(decimalDraft(next));
+        if (!acceptsDecimalDraft(next, MAX_ORDER_VALUE_LEN)) return;
+        setDraft(decimalDraft(next));
+        let pending: Promise<void> | undefined;
+        const commit: CommitOrderDraft = () => pending ??= (async () => {
+          setDraft(null);
+          setSaving(true);
+          try {
+            const normalized = normalizeQuantity(next, MAX_ORDER_PACKS);
+            if (normalized !== value) await onCommit(normalized);
+          } finally {
+            if (draftCommit.current === commit) draftCommit.current = null;
+            if (activeCommit.current === commit) activeCommit.current = null;
+            setSaving(false);
+          }
+        })();
+        draftCommit.current = commit;
+        activeCommit.current = commit;
       }}
-      onEndEditing={async () => {
-        if (draft === null) return;
-        const next = normalizeQuantity(draft, MAX_ORDER_PACKS);
-        setDraft(null);
-        if (next === value) return;
-        setSaving(true);
-        try {
-          await onCommit(next);
-        } finally {
-          setSaving(false);
-        }
-      }}
+      onEndEditing={() => void draftCommit.current?.()}
       keyboardType="decimal-pad"
       style={[styles.dashboardOrderInput, expanded && styles.dashboardOrderInputExpanded]}
       placeholder="-"
@@ -347,7 +360,16 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
   const isStoreTablet = session.user.role === 'store_tablet';
 
   const [activeTab, setActiveTab] = useState<ScreenTab>('home');
-  const openTasks = useCallback(() => setActiveTab('tasks'), []);
+  const activeOrderCommit = useRef<CommitOrderDraft | null>(null);
+  const openTab = useCallback((tab: ScreenTab) => {
+    const commit = activeOrderCommit.current;
+    if (commit) {
+      void commit().then(() => setActiveTab(tab));
+    } else {
+      setActiveTab(tab);
+    }
+  }, []);
+  const openTasks = useCallback(() => openTab('tasks'), [openTab]);
   const { hasUnreadTasks, markTasksViewed, taskNotificationVersion, unregisterPushToken } = useTaskNotifications(
     session,
     openTasks,
@@ -1321,6 +1343,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                           </Pressable>
                           <View style={[styles.cell, styles.dailyValueCell, styles.dailyOrderValueCell, usesMilkTones && styles.dashboardValueOrder]}>
                             <OrderQuantityInput
+                              activeCommit={activeOrderCommit}
                               value={orderPacksForDate(row.productId, orderDate)}
                               onCommit={(nextValue) => saveOrderCell(row.productId, orderDate, nextValue)}
                             />
@@ -1494,6 +1517,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                             ]}
                           >
                             <OrderQuantityInput
+                              activeCommit={activeOrderCommit}
                               value={value}
                               expanded
                               onCommit={(nextValue) => setOrderCellValue(row.productId, manualOrderKey, nextValue)}
@@ -1764,7 +1788,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
       <StatusBar style="dark" />
 
       {activeTab !== 'home' && activeTab !== 'more' && (
-        <SectionHeader title={sectionLabel} fontScale={fontScale} onBack={() => setActiveTab('home')} />
+        <SectionHeader title={sectionLabel} fontScale={fontScale} onBack={() => openTab('home')} />
       )}
 
       <View style={styles.contentWrap}>{renderContent()}</View>
@@ -1778,7 +1802,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
               accessibilityRole="tab"
               accessibilityState={{ selected: active }}
               style={[styles.bottomTabButton, tab.key === 'regulations' && styles.bottomTabButtonWide, active && styles.bottomTabButtonActive]}
-              onPress={() => setActiveTab(tab.key)}
+              onPress={() => openTab(tab.key)}
             >
               {tab.key === 'tasks' && hasUnreadTasks && <View style={styles.taskBadge} />}
               <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}

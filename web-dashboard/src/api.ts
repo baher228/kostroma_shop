@@ -422,7 +422,7 @@ export const api = {
     },
   },
   stock: {
-    table: async (token: string, params: { shopId?: string; businessCategory?: BusinessCategory; from?: string; to?: string; range?: 'week' | 'year'; kind?: 'stock' | 'inventory' | 'markdown' }) =>
+    table: async (token: string, params: { shopId?: string; businessCategory?: BusinessCategory; from?: string; to?: string; range?: 'week' | 'year'; kind?: 'stock' | 'inventory' | 'markdown'; historyPage?: string }) =>
       (await dxbRequest<{ table: StockTable }>(`/api/stock${query(params)}`, { token })).table,
     createProduct: async (token: string, payload: ProductPayload) =>
       (await dxbRequest<{ product: unknown }>('/api/stock/products', { method: 'POST', token, body: payload })).product,

@@ -13,7 +13,7 @@ import {
   type DashboardColumnKey,
   type DashboardManualOrderKey,
 } from '../../dashboardConfig';
-import { addDays, toDateKey, formatDateLabel, formatDateShort, formatWeekdayDateShort, formatWeekdayName, getTwoWeeksEnd, isDelicaciesOrderDate, nearestDelicaciesOrderDate, parseDateKey, startOfWeek } from '../../dateUtils';
+import { addDays, formatDateLabel, formatDateShort, formatWeekdayDateShort, formatWeekdayName, getTwoWeeksEnd, isDelicaciesOrderDate, nearestDelicaciesOrderDate, parseDateKey, startOfWeek } from '../../dateUtils';
 import { buildCsv, safeFileName } from '../../export/csv';
 import {
   buildDashboardRowValues,
@@ -31,7 +31,7 @@ import {
   productToForm,
   type ProductForm,
 } from '../../domain/inventory/dashboard';
-import { inventoryHistoryCell } from '../../domain/inventory/history';
+import { inventoryHistoryCell, inventoryHistoryColumns, type InventoryColumn } from '../../domain/inventory/history';
 import { intOrZero, messageOf, normalizeText } from '../../shared/format';
 import type { InventorySnapshotItem, Product, ProductCategory, ProductPayload, Session, Shop, StockTable } from '../../types';
 import type { BusinessCategory } from '../../types';
@@ -248,13 +248,7 @@ const QuantityCellInput = ({
   );
 };
 
-const INVENTORY_HISTORY_DAYS = 365;
 const MAX_ORDER_PACKS = 10 ** MAX_ORDER_VALUE_LEN - 0.001;
-
-const inventoryFetchRange = () => {
-  const today = toDateKey(new Date());
-  return { from: addDays(today, -INVENTORY_HISTORY_DAYS), to: addDays(today, 31) };
-};
 
 const formatInventoryMoney = (value: number): string => {
   const [whole, fraction] = (Math.round(value * 100) / 100).toFixed(2).split('.');
@@ -320,6 +314,8 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
   const [selectedShopId, setSelectedShopId] = useState('');
   const [query, setQuery] = useState('');
   const [windowStart, setWindowStart] = useState(currentWeekStart);
+  const [historyPage, setHistoryPage] = useState(0);
+  const loadSequence = useRef(0);
   const [loadedRange, setLoadedRange] = useState<LoadedWeekRange | null>(null);
   const [loadedKey, setLoadedKey] = useState('');
   const [orderValues, setOrderValues] = useState<Record<string, string>>({});
@@ -364,44 +360,49 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
 
   const load = async (shopId = selectedShopId, nextWindowStart = windowStart, force = false) => {
     const cachedShopId = shopId || shops[0]?.id || '';
-    const cachedLoadedKey = cachedShopId ? `${cachedShopId}:${activeBusinessCategory}` : '';
-    const targetRange = isInventory ? inventoryFetchRange() : stockFetchRangeForWindowStart(nextWindowStart, activeBusinessCategory);
-    if (!force && cachedLoadedKey && table && loadedKey === cachedLoadedKey && loadedRange && loadedRange.from === targetRange.from && loadedRange.to === targetRange.to) {
+    const request = ++loadSequence.current;
+    const tableKey = (id: string, page = historyPage) => `${id}:${activeBusinessCategory}:${mode}:${page}`;
+    const targetRange = isInventory ? undefined : stockFetchRangeForWindowStart(nextWindowStart, activeBusinessCategory);
+    const hasCurrentTable = Boolean(table && loadedKey === tableKey(cachedShopId));
+    if (!force && hasCurrentTable && (!targetRange || (loadedRange?.from === targetRange.from && loadedRange.to === targetRange.to))) {
+      setLoading(false);
+      setLoadingMore(false);
       return;
     }
-
-    const hasCurrentTable = Boolean(table);
     setLoading(!hasCurrentTable);
     setLoadingMore(hasCurrentTable);
     setError('');
     try {
       const nextShops = await api.shops.list(session.token);
+      if (request !== loadSequence.current) return;
       setShops(nextShops);
-      const resolvedShopId = shopId || nextShops[0]?.id || '';
-      setSelectedShopId(resolvedShopId);
+      const resolvedShopId = nextShops.find((shop) => shop.id === shopId)?.id ?? nextShops[0]?.id ?? '';
       if (!resolvedShopId) {
         setTable(null);
         return;
       }
-
-      const nextLoadedKey = `${resolvedShopId}:${activeBusinessCategory}`;
-      const canUseLoadedRange = loadedKey === nextLoadedKey;
-      if (!force && table && canUseLoadedRange && loadedRange && loadedRange.from === targetRange.from && loadedRange.to === targetRange.to) {
+      if (shopId !== resolvedShopId) {
+        setHistoryPage(0);
+        setSelectedShopId(resolvedShopId);
         return;
       }
 
-      const from = targetRange.from;
-      const to = targetRange.to;
-      const markdownRequest = !isInventory && activeBusinessCategory === 'Хлеб'
-        ? loadMarkdownValues(resolvedShopId, addDays(from, -1), to)
+      const markdownRequest = targetRange && activeBusinessCategory === 'Хлеб'
+        ? loadMarkdownValues(resolvedShopId, addDays(targetRange.from, -1), targetRange.to)
         : Promise.resolve({});
-      const nextTable = await api.stock.table(session.token, { shopId: resolvedShopId, businessCategory: activeBusinessCategory, from, to, kind: valueKind });
+      const nextTable = await api.stock.table(session.token, {
+        shopId: resolvedShopId, businessCategory: activeBusinessCategory, kind: valueKind,
+        ...(targetRange ?? { historyPage: String(historyPage) }),
+      });
       const nextMarkdownValues = await markdownRequest;
+      const nextSubcategories = await api.stock.listSubcategories(session.token);
+      if (request !== loadSequence.current) return;
       setTable(nextTable);
       setMarkdownValues(nextMarkdownValues);
-      setLoadedRange(targetRange);
-      setLoadedKey(nextLoadedKey);
-      const nextSubcategories = await api.stock.listSubcategories(session.token);
+      setLoadedRange(targetRange ?? null);
+      const resolvedPage = nextTable.inventoryHistory?.periods[historyPage] ? historyPage : 0;
+      setHistoryPage(resolvedPage);
+      setLoadedKey(tableKey(resolvedShopId, resolvedPage));
       setSubcategories(nextSubcategories);
 
       if (isInventory) {
@@ -421,27 +422,31 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
         for (const entry of nextOrderValues) {
           loaded[`${entry.productId}:${entry.orderDate}`] = String(entry.packs);
         }
-        setOrderValues(loaded);
+        if (request === loadSequence.current) setOrderValues(loaded);
       } catch {
-        setOrderValues({});
+        if (request === loadSequence.current) setOrderValues({});
       }
     } catch (err) {
+      if (request !== loadSequence.current) return;
+      if (!hasCurrentTable) setTable(null);
       setError(messageOf(err));
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      if (request === loadSequence.current) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   };
 
   useEffect(() => {
     void load(selectedShopId, windowStart);
-  }, [session.token, selectedShopId, windowStart, activeBusinessCategory]);
+  }, [session.token, selectedShopId, windowStart, activeBusinessCategory, historyPage, mode]);
 
   const loadedDates = useMemo(() => {
     const range = visibleStockRangeForWindowStart(windowStart);
     return buildDateRange(range.from, range.to);
   }, [windowStart]);
-  const inventoryDates = useMemo(() => (isInventory ? [...(table?.dates ?? [])].sort().reverse() : []), [isInventory, table]);
+  const inventoryColumns = useMemo(() => isInventory && table ? inventoryHistoryColumns(table) : [], [isInventory, table]);
   const dashboardWeekStarts = useMemo(() => bufferedWeekStartsFor(windowStart), [windowStart]);
   const activeViewDates = useMemo(() => viewDatesForWindowStart(windowStart), [windowStart]);
 
@@ -451,18 +456,13 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
   }, [query, table]);
 
   const orderedRows = useMemo(() => sortProductsLikeImage(visibleRows), [visibleRows]);
-  const submittedInventoryByDate = useMemo(() => new Map(
-    Object.entries(table?.inventorySubmissions ?? {}).map(([date, submission]) => [
-      date, new Map((submission.items ?? []).map((item) => [item.productId, item])),
-    ]),
-  ), [table?.inventorySubmissions]);
   const inventoryRows = useMemo(() => {
     if (!isInventory) return [];
     const products = new Set(table?.rows.map((product) => product.productId));
     const archivedItems = new Map<string, InventorySnapshotItem>();
     const filter = normalizeText(query);
-    for (const date of inventoryDates) {
-      for (const item of submittedInventoryByDate.get(date)?.values() ?? []) {
+    for (const column of inventoryColumns) {
+      for (const item of column.snapshot?.values() ?? []) {
         if (!products.has(item.productId) && !archivedItems.has(item.productId)) archivedItems.set(item.productId, item);
       }
     }
@@ -472,12 +472,11 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
         .filter((item) => !filter || normalizeText(item.name).includes(filter))
         .map((item) => ({ productId: item.productId, name: item.name, product: undefined })),
     ];
-  }, [inventoryDates, isInventory, orderedRows, query, submittedInventoryByDate, table?.rows]);
-  const cellForInventoryDate = (row: typeof inventoryRows[number], date: string) =>
-    inventoryHistoryCell(row.product?.values[date], row.product?.inventoryPrice, submittedInventoryByDate.get(date), row.productId);
-  const inventoryDateStatus = (date: string) => {
-    const submittedAt = table?.inventorySubmissions?.[date]?.submittedAt;
-    if (submittedAt) return `Отправлено ${formatInventoryTime(submittedAt)}`;
+  }, [inventoryColumns, isInventory, orderedRows, query, table?.rows]);
+  const cellForInventoryDate = (row: typeof inventoryRows[number], column: InventoryColumn) =>
+    inventoryHistoryCell(row.product?.values[column.date], row.product?.inventoryPrice, column.snapshot, row.productId);
+  const inventoryDateStatus = ({ date, submittedAt, version }: InventoryColumn) => {
+    if (submittedAt) return `Отправлено ${formatInventoryTime(submittedAt)}${version ? ` №${version}` : ''}`;
     return ['Не отправлено', formatInventoryTime(table?.inventoryCounts?.[date])].filter(Boolean).join(', ');
   };
 
@@ -744,8 +743,8 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
         'Категория',
         'Товар',
         'Текущая цена',
-        ...inventoryDates.flatMap((date) => {
-          const label = `${countTitle} ${formatDateShort(date)} ${inventoryDateStatus(date)}`;
+        ...inventoryColumns.flatMap((column) => {
+          const label = `${countTitle} ${formatDateLabel(column.date)} ${inventoryDateStatus(column)}`;
           return [`${label}: Количество`, `${label}: Сумма`];
         }),
       ];
@@ -753,8 +752,8 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
         categoryDisplayName(row.product?.category ?? ''),
         row.name,
         row.product?.inventoryPrice == null ? '' : String(row.product.inventoryPrice),
-        ...inventoryDates.flatMap((date) => {
-          const { quantity, sum } = cellForInventoryDate(row, date);
+        ...inventoryColumns.flatMap((column) => {
+          const { quantity, sum } = cellForInventoryDate(row, column);
           return [String(quantity), sum === null ? '' : String(Math.round(sum * 100) / 100)];
         }),
       ]);
@@ -1001,8 +1000,8 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
           <colgroup>
             <col className="manager-name-col-width" />
             <col className="inventory-price-col-width" />
-            {inventoryDates.map((date) => (
-              <React.Fragment key={date}>
+            {inventoryColumns.map((column) => (
+              <React.Fragment key={column.key}>
                 <col className="dashboard-col-stock-width" />
                 <col className="inventory-sum-col-width" />
               </React.Fragment>
@@ -1012,18 +1011,18 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
             <tr>
               <th className="manager-name-col dashboard-name-header" rowSpan={2}>Товар</th>
               <th rowSpan={2}>Текущая цена</th>
-              {inventoryDates.map((date) => (
-                <th key={date} colSpan={2} className="inventory-date-start">
-                  {countTitle} {formatDateShort(date)}
+              {inventoryColumns.map((column) => (
+                <th key={column.key} colSpan={2} className="inventory-date-start">
+                  {countTitle} {formatDateLabel(column.date)}
                   <small>
-                    {formatWeekdayName(date)}, {inventoryDateStatus(date)}
+                    {formatWeekdayName(column.date)}, {inventoryDateStatus(column)}
                   </small>
                 </th>
               ))}
             </tr>
             <tr>
-              {inventoryDates.map((date) => (
-                <React.Fragment key={date}>
+              {inventoryColumns.map((column) => (
+                <React.Fragment key={column.key}>
                   <th className="inventory-date-start">Количество</th>
                   <th>Сумма</th>
                 </React.Fragment>
@@ -1032,7 +1031,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
           </thead>
           <tbody>
             {inventoryRows.length === 0 ? (
-              <tr><td colSpan={inventoryDates.length * 2 + 2} className="manager-empty-row">Нет товаров в этой таблице</td></tr>
+              <tr><td colSpan={inventoryColumns.length * 2 + 2} className="manager-empty-row">Нет товаров в этой таблице</td></tr>
             ) : inventoryRows.map((row, index) => (
               <tr
                 key={row.productId}
@@ -1059,10 +1058,10 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
                     onCommit={(raw) => void saveInventoryPrice(row.productId, raw)}
                   />}
                 </td>
-                {inventoryDates.map((date) => {
-                  const { quantity, price, sum } = cellForInventoryDate(row, date);
+                {inventoryColumns.map((column) => {
+                  const { quantity, price, sum } = cellForInventoryDate(row, column);
                   return (
-                    <React.Fragment key={date}>
+                    <React.Fragment key={column.key}>
                       <td className="inventory-date-start inventory-value-cell">{decimalDraft(quantity)}</td>
                       <td className="inventory-value-cell" title={price === null ? undefined : `Цена: ${formatInventoryMoney(price)}`}>{sum === null ? '' : formatInventoryMoney(sum)}</td>
                     </React.Fragment>
@@ -1070,15 +1069,15 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
                 })}
               </tr>
             ))}
-            {inventoryRows.length > 0 && inventoryDates.length > 0 && (
+            {inventoryRows.length > 0 && inventoryColumns.length > 0 && (
               <tr className="inventory-total-row">
                 <td className="manager-name-col"><strong>Итого</strong></td>
                 <td />
-                {inventoryDates.map((date) => (
-                  <React.Fragment key={date}>
+                {inventoryColumns.map((column) => (
+                  <React.Fragment key={column.key}>
                     <td className="inventory-date-start" />
                     <td className="inventory-value-cell">
-                      <strong>{formatInventoryMoney(inventoryRows.reduce((total, row) => total + (cellForInventoryDate(row, date).sum ?? 0), 0))}</strong>
+                      <strong>{formatInventoryMoney(inventoryRows.reduce((total, row) => total + (cellForInventoryDate(row, column).sum ?? 0), 0))}</strong>
                     </td>
                   </React.Fragment>
                 ))}
@@ -1087,7 +1086,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
           </tbody>
         </table>
       </div>
-      {inventoryDates.length === 0 && (
+      {inventoryColumns.length === 0 && !error && (
         <p className="manager-loading">Планшеты ещё не отправляли {isMarkdown ? 'уценку' : 'инвентаризацию'} по категории «{categoryDisplayName(activeBusinessCategory)}» в этом магазине.</p>
       )}
     </section>
@@ -1219,6 +1218,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
               key={category}
               className={activeBusinessCategory === category ? 'active' : ''}
               onClick={() => {
+                setHistoryPage(0);
                 setActiveBusinessCategory(category);
                 setForm({ ...productToForm(), businessCategory: category, category: subcategories[category]?.[0] ?? DEFAULT_PRODUCT_CATEGORY });
               }}
@@ -1229,9 +1229,23 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
         </div>
         <input className="manager-search" placeholder="Поиск товара" value={query} onChange={(event) => setQuery(event.target.value)} />
         <div className="manager-button-row">
-          <select value={selectedShopId} onChange={(event) => setSelectedShopId(event.target.value)}>
+          <select value={selectedShopId} onChange={(event) => {
+            setHistoryPage(0);
+            setSelectedShopId(event.target.value);
+          }}>
             {shops.map((shop) => <option key={shop.id} value={shop.id}>{shop.name}</option>)}
           </select>
+          {isInventory && table?.inventoryHistory && table.inventoryHistory.periods.length > 1 && (
+            <label>Период{' '}
+              <select disabled={loading} value={historyPage} onChange={(event) => setHistoryPage(Number(event.target.value))}>
+                {table.inventoryHistory.periods.map(({ from, to }, index) => (
+                  <option key={from} value={index}>
+                    {formatDateLabel(from)}{from === to ? '' : ` – ${formatDateLabel(to)}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {!isInventory && (
             <>
               <button className="secondary" onClick={() => shiftWeek(-1)} disabled={loadingMore}>Прогрузить назад</button>
@@ -1243,13 +1257,13 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
             setProductSaveError('');
             setIsAddProductOpen(true);
           }}>Добавить товар</button>
-          <button className="secondary" onClick={exportDashboard}>Экспорт в Excel</button>
+          <button className="secondary" disabled={loading || !table} onClick={exportDashboard}>Экспорт в Excel</button>
         </div>
       </div>
 
       <div className="manager-meta-row">
         <strong>Позиций: {visibleRows.length}</strong>
-        <strong>{isInventory ? `${categoryDisplayName(activeBusinessCategory)}: ${isMarkdown ? 'уценок' : 'инвентаризаций'} ${inventoryDates.length}` : loadedRange ? `${categoryDisplayName(activeBusinessCategory)}: ${activeViewDates[0]} - ${activeViewDates[activeViewDates.length - 1]}` : ''}</strong>
+        <strong>{isInventory ? `${categoryDisplayName(activeBusinessCategory)}: ${isMarkdown ? 'уценок' : 'инвентаризаций'} ${inventoryColumns.length}` : loadedRange ? `${categoryDisplayName(activeBusinessCategory)}: ${activeViewDates[0]} - ${activeViewDates[activeViewDates.length - 1]}` : ''}</strong>
         {loadingMore && <strong>Подгружаем период...</strong>}
       </div>
 

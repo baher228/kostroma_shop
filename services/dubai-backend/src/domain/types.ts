@@ -120,6 +120,10 @@ export type StockTable = {
   dates: string[];
   rows: StockTableRow[];
   inventoryCounts?: Record<string, string>;
+  inventoryHistory?: {
+    periods: { from: string; to: string }[];
+    submissions: InventorySubmission[];
+  };
   inventorySubmissions?: Record<string, { submittedAt: string; items?: InventorySubmissionItem[] }>;
 };
 

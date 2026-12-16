@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { inventoryHistoryCell } from '../src/domain/inventory/history.ts';
+import { inventoryHistoryCell, inventoryHistoryColumns } from '../src/domain/inventory/history.ts';
 
 test('tablet inventory submits the selected date and shows the latest submission time', async () => {
   const source = await readFile(new URL('../../frontend/src/screens/StockScreen.tsx', import.meta.url), 'utf8');
@@ -28,9 +28,25 @@ test('tablet can load a previous submitted snapshot and display its captured val
 test('admin inventory dates include the submission timestamp', async () => {
   const source = await readFile(new URL('../src/panels/products/ProductsPanel.tsx', import.meta.url), 'utf8');
 
-  assert.match(source, /table\?\.inventorySubmissions\?\.\[date\]\?\.submittedAt/);
-  assert.match(source, /`Отправлено \$\{formatInventoryTime\(submittedAt\)\}`/);
-  assert.match(source, /cellForInventoryDate\(row, date\)/);
+  assert.match(source, /Отправлено \$\{formatInventoryTime\(submittedAt\)\}/);
+  assert.match(source, /cellForInventoryDate\(row, column\)/);
+  assert.match(source, /formatDateLabel\(column.date\)/);
+});
+
+test('archive keeps every same-day submission separate from unsent dates and archived products', () => {
+  const date = '2021-01-01';
+  const submission = { dayDate: date, submittedAt: '2021-01-01T11:00:00Z' };
+  const columns = inventoryHistoryColumns({
+    dates: [date, '2024-01-01'],
+    inventoryHistory: { submissions: [
+      { ...submission, id: '11', items: [] },
+      { ...submission, id: '10', items: [{ productId: 'old', quantity: 1.5, inventoryPrice: 50 }] },
+    ] },
+  });
+  assert.deepEqual(columns.map(({ key, version }) => [key, version]), [['2024-01-01', undefined], ['11', 2], ['10', 1]]);
+  assert.equal(inventoryHistoryCell('8', 10, columns[0].snapshot, 'old').sum, 80);
+  assert.equal(inventoryHistoryCell('8', 10, columns[1].snapshot, 'old').sum, null);
+  assert.equal(inventoryHistoryCell('8', 10, columns[2].snapshot, 'old').sum, 75);
 });
 
 test('submitted inventory keeps the captured count and price even when draft values change', () => {

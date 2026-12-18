@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
 import { Feedback, Modal, NumberInput, PageHeader, RefreshButton } from '../../components/ui';
 import {
@@ -337,11 +337,11 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
   const [savingProduct, setSavingProduct] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const displayedShopId = useRef('');
+  const displayedWeek = useRef(currentWeekStart);
   const [error, setError] = useState('');
   const tableScrollRef = useRef<HTMLDivElement | null>(null);
-  const topScrollRef = useRef<HTMLDivElement | null>(null);
-  const [tableScrollWidth, setTableScrollWidth] = useState(0);
-  const centeredWeekRef = useRef('');
+  const topScrollRef = useRef<HTMLInputElement | null>(null);
 
   const loadMarkdownValues = async (shopId: string, from: string, to: string): Promise<Record<string, string>> => {
     try {
@@ -369,66 +369,61 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
       setLoadingMore(false);
       return;
     }
-    setLoading(!hasCurrentTable);
-    setLoadingMore(hasCurrentTable);
+    const keepTable = hasCurrentTable || (!isInventory && table?.businessCategory === activeBusinessCategory);
+    setLoading(!keepTable);
+    setLoadingMore(keepTable);
     setError('');
     try {
-      const nextShops = await api.shops.list(session.token);
+      const refreshCatalog = force || !shops.length;
+      const [nextShops, nextSubcategories] = refreshCatalog
+        ? await Promise.all([api.shops.list(session.token), api.stock.listSubcategories(session.token)])
+        : [shops, subcategories];
       if (request !== loadSequence.current) return;
-      setShops(nextShops);
+      if (refreshCatalog) {
+        setShops(nextShops);
+        setSubcategories(nextSubcategories);
+      }
       const resolvedShopId = nextShops.find((shop) => shop.id === shopId)?.id ?? nextShops[0]?.id ?? '';
       if (!resolvedShopId) {
+        setSelectedShopId('');
         setTable(null);
         return;
       }
-      if (shopId !== resolvedShopId) {
-        setHistoryPage(0);
-        setSelectedShopId(resolvedShopId);
-        return;
-      }
-
-      const markdownRequest = targetRange && activeBusinessCategory === 'Хлеб'
-        ? loadMarkdownValues(resolvedShopId, addDays(targetRange.from, -1), targetRange.to)
-        : Promise.resolve({});
-      const nextTable = await api.stock.table(session.token, {
-        shopId: resolvedShopId, businessCategory: activeBusinessCategory, kind: valueKind,
-        ...(targetRange ?? { historyPage: String(historyPage) }),
-      });
-      const nextMarkdownValues = await markdownRequest;
-      const nextSubcategories = await api.stock.listSubcategories(session.token);
+      const page = shopId === resolvedShopId ? historyPage : 0;
+      const orderRange = !isInventory && orderFetchRangeForWindowStart(nextWindowStart, activeBusinessCategory);
+      const [nextTable, nextMarkdownValues, nextOrderValues] = await Promise.all([
+        api.stock.table(session.token, {
+          shopId: resolvedShopId, businessCategory: activeBusinessCategory, kind: valueKind,
+          ...(targetRange ?? { historyPage: String(page) }),
+        }),
+        targetRange && activeBusinessCategory === 'Хлеб'
+          ? loadMarkdownValues(resolvedShopId, addDays(targetRange.from, -1), targetRange.to)
+          : {},
+        orderRange
+          ? api.stock.listShopOrderValues(session.token, resolvedShopId, orderRange.from, orderRange.to, activeBusinessCategory)
+          : [],
+      ]);
       if (request !== loadSequence.current) return;
+      if (nextTable.shop.id !== resolvedShopId) throw new Error('Магазин недоступен. Обновите список магазинов.');
+      if (shopId !== resolvedShopId) setSelectedShopId(resolvedShopId);
+      displayedShopId.current = resolvedShopId;
+      displayedWeek.current = nextWindowStart;
       setTable(nextTable);
       setMarkdownValues(nextMarkdownValues);
+      setOrderValues(Object.fromEntries(nextOrderValues.map((entry) => [
+        `${entry.productId}:${entry.orderDate}`, String(entry.packs),
+      ])));
       setLoadedRange(targetRange ?? null);
-      const resolvedPage = nextTable.inventoryHistory?.periods[historyPage] ? historyPage : 0;
+      const resolvedPage = nextTable.inventoryHistory?.periods[page] ? page : 0;
       setHistoryPage(resolvedPage);
       setLoadedKey(tableKey(resolvedShopId, resolvedPage));
-      setSubcategories(nextSubcategories);
-
-      if (isInventory) {
-        setOrderValues({});
-        return;
-      }
-      try {
-        const loaded: Record<string, string> = {};
-        const orderRange = orderFetchRangeForWindowStart(nextWindowStart, activeBusinessCategory);
-        const nextOrderValues = await api.stock.listShopOrderValues(
-          session.token,
-          resolvedShopId,
-          orderRange.from,
-          orderRange.to,
-          activeBusinessCategory,
-        );
-        for (const entry of nextOrderValues) {
-          loaded[`${entry.productId}:${entry.orderDate}`] = String(entry.packs);
-        }
-        if (request === loadSequence.current) setOrderValues(loaded);
-      } catch {
-        if (request === loadSequence.current) setOrderValues({});
-      }
     } catch (err) {
       if (request !== loadSequence.current) return;
-      if (!hasCurrentTable) setTable(null);
+      if (!keepTable) setTable(null);
+      else if (table) {
+        setSelectedShopId(table.shop.id);
+        setWindowStart(displayedWeek.current);
+      }
       setError(messageOf(err));
     } finally {
       if (request === loadSequence.current) {
@@ -438,8 +433,9 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
     }
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     void load(selectedShopId, windowStart);
+    return () => { loadSequence.current += 1; };
   }, [session.token, selectedShopId, windowStart, activeBusinessCategory, historyPage, mode]);
 
   const loadedDates = useMemo(() => {
@@ -507,27 +503,31 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
   );
   const dashboardWeeksForStart = (weekStart: string): DashboardWeeks => deriveDashboardWeeks(viewDatesForWindowStart(weekStart));
 
-  useEffect(() => {
+  const alignWeek = () => {
     const scroller = tableScrollRef.current;
-    if (!scroller || !table || centeredWeekRef.current === windowStart) {
-      return;
+    const week = scroller?.querySelector<HTMLElement>(`[data-week-start="${windowStart}"]`);
+    const nameColumn = scroller?.querySelector<HTMLElement>('th.manager-name-col');
+    if (scroller && week && nameColumn) {
+      scroller.scrollLeft += week.getBoundingClientRect().left - nameColumn.getBoundingClientRect().right;
     }
-    const currentWeekCell = scroller.querySelector<HTMLElement>(`[data-week-start="${windowStart}"]`);
-    if (currentWeekCell) {
-      scroller.scrollLeft = Math.max(0, currentWeekCell.offsetLeft - 160);
-      centeredWeekRef.current = windowStart;
-    }
-  }, [table, windowStart]);
+  };
 
-  useEffect(() => {
+  // Keep the scroll container mounted across shops. Only a new period or layout resets its position.
+  useLayoutEffect(() => {
+    if (!loading && !isInventory) alignWeek();
+  }, [windowStart, activeBusinessCategory, loading, isInventory]);
+
+  useLayoutEffect(() => {
     const scroller = tableScrollRef.current;
+    const slider = topScrollRef.current;
     const tableElement = scroller?.querySelector('table');
-    if (!scroller || !tableElement) {
-      setTableScrollWidth(0);
-      return;
-    }
-
-    const updateScrollWidth = () => setTableScrollWidth(tableElement.scrollWidth);
+    if (!scroller || !slider || !tableElement) return;
+    const updateScrollWidth = () => {
+      const max = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+      slider.max = String(max);
+      slider.disabled = max === 0;
+      slider.value = String(scroller.scrollLeft);
+    };
     updateScrollWidth();
 
     const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateScrollWidth);
@@ -539,24 +539,23 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
       resizeObserver?.disconnect();
       window.removeEventListener('resize', updateScrollWidth);
     };
-  }, [activeBusinessCategory, dashboardWeekStarts, loadedDates, orderedRows, table]);
+  }, [loading, activeBusinessCategory, table, windowStart, orderedRows]);
 
-  const syncScrollLeft = (source: HTMLDivElement | null, target: HTMLDivElement | null) => {
-    if (!source || !target || source.scrollLeft === target.scrollLeft) {
-      return;
-    }
-    target.scrollLeft = source.scrollLeft;
+  const syncSlider = (event: React.UIEvent<HTMLDivElement>) => {
+    if (topScrollRef.current) topScrollRef.current.value = String(event.currentTarget.scrollLeft);
   };
 
   const renderTopScrollbar = () => (
-    <div
-      aria-hidden="true"
+    <input
+      type="range"
+      min="0"
+      aria-label="Прокрутка по датам"
       className="manager-table-top-scroll"
-      onScroll={() => syncScrollLeft(topScrollRef.current, tableScrollRef.current)}
+      onChange={(event) => {
+        if (tableScrollRef.current) tableScrollRef.current.scrollLeft = event.currentTarget.valueAsNumber;
+      }}
       ref={topScrollRef}
-    >
-      <div className="manager-table-top-spacer" style={{ width: tableScrollWidth || '100%' }} />
-    </div>
+    />
   );
 
   const shiftWeek = (direction: -1 | 1) => {
@@ -585,7 +584,8 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
   };
 
   const saveOrderCell = async (productId: string, date: string, value: string) => {
-    if (!date || !selectedShopId) {
+    const shopId = table?.shop.id;
+    if (!date || !shopId) {
       return false;
     }
     const key = `${productId}:${date}`;
@@ -593,14 +593,16 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
     setOrderValues((current) => ({ ...current, [key]: value }));
     try {
       await api.stock.updateOrderValue(session.token, {
-        shopId: selectedShopId,
+        shopId,
         productId,
         orderDate: date,
         packs: Number(value),
       });
       return true;
     } catch (err) {
-      setOrderValues((current) => current[key] === value ? { ...current, [key]: previous } : current);
+      if (displayedShopId.current === shopId) {
+        setOrderValues((current) => current[key] === value ? { ...current, [key]: previous } : current);
+      }
       setError(messageOf(err));
       return false;
     }
@@ -617,7 +619,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
   };
 
   const updateCalendarCell = (productId: string, date: string, value: string) => {
-    setTable((current) => current
+    setTable((current) => current && current.shop.id === table?.shop.id
       ? { ...current, rows: current.rows.map((row) => row.productId === productId ? { ...row, values: { ...row.values, [date]: value } } : row) }
       : current);
   };
@@ -641,11 +643,11 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
   };
 
   const saveStockCell = async (productId: string, date: string, value: string) => {
-    if (!selectedShopId) {
+    if (!table) {
       return false;
     }
     try {
-      await api.stock.updateValue(session.token, { shopId: selectedShopId, productId, date, value, kind: valueKind });
+      await api.stock.updateValue(session.token, { shopId: table.shop.id, productId, date, value, kind: valueKind });
       updateCalendarCell(productId, date, value);
       return true;
     } catch (err) {
@@ -872,7 +874,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
   const renderDashboardTable = (rows: Product[]) => (
     <section className="manager-category-block">
       {renderTopScrollbar()}
-      <div className="manager-table-scroll" onScroll={() => syncScrollLeft(tableScrollRef.current, topScrollRef.current)} ref={tableScrollRef}>
+      <div className="manager-table-scroll" onScroll={syncSlider} ref={tableScrollRef}>
         <table className="manager-stock-table manager-dashboard-table">
           <colgroup>
             <col className="manager-name-col-width" />
@@ -993,7 +995,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
       {renderTopScrollbar()}
       <div
         className="manager-table-scroll"
-        onScroll={() => syncScrollLeft(tableScrollRef.current, topScrollRef.current)}
+        onScroll={syncSlider}
         ref={tableScrollRef}
       >
         <table className="manager-stock-table manager-dashboard-table inventory-history-table">
@@ -1095,7 +1097,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
   const renderDailyTable = (rows: Product[]) => (
     <section className="manager-category-block">
       {renderTopScrollbar()}
-      <div className="manager-table-scroll" onScroll={() => syncScrollLeft(tableScrollRef.current, topScrollRef.current)} ref={tableScrollRef}>
+      <div className="manager-table-scroll" onScroll={syncSlider} ref={tableScrollRef}>
         <table lang="ru" className={`manager-stock-table manager-dashboard-table${usesWeekdayHeaders ? ' weekday-header-table' : ''}`}>
           <colgroup>
             <col className="manager-name-col-width" />
@@ -1203,6 +1205,12 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
     </section>
   );
 
+  // The selector and loading status can change without rebuilding thousands of cells.
+  const stockGrid = useMemo(() => {
+    if (isInventory || loading || table?.businessCategory !== activeBusinessCategory) return null;
+    return isMilkTable ? renderDashboardTable(orderedRows) : renderDailyTable(orderedRows);
+  }, [mode, loading, table, activeBusinessCategory, orderedRows, windowStart, orderValues, markdownValues, session.token]);
+
   return (
     <section className="page-section stock-page-section">
       <PageHeader
@@ -1249,7 +1257,11 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
           {!isInventory && (
             <>
               <button className="secondary" onClick={() => shiftWeek(-1)} disabled={loadingMore}>Прогрузить назад</button>
-              <button className="secondary" onClick={() => setWindowStart(startOfWeek())} disabled={loadingMore}>Текущая неделя</button>
+              <button className="secondary" onClick={() => {
+                const todayWeek = startOfWeek();
+                if (windowStart === todayWeek) alignWeek();
+                else setWindowStart(todayWeek);
+              }} disabled={loadingMore}>Текущая неделя</button>
               <button className="secondary" onClick={() => shiftWeek(1)} disabled={loadingMore}>Прогрузить дальше</button>
             </>
           )}
@@ -1257,24 +1269,24 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
             setProductSaveError('');
             setIsAddProductOpen(true);
           }}>Добавить товар</button>
-          <button className="secondary" disabled={loading || !table} onClick={exportDashboard}>Экспорт в Excel</button>
+          <button className="secondary" disabled={loading || loadingMore || !table} onClick={exportDashboard}>Экспорт в Excel</button>
         </div>
       </div>
 
       <div className="manager-meta-row">
         <strong>Позиций: {visibleRows.length}</strong>
         <strong>{isInventory ? `${categoryDisplayName(activeBusinessCategory)}: ${isMarkdown ? 'уценок' : 'инвентаризаций'} ${inventoryColumns.length}` : loadedRange ? `${categoryDisplayName(activeBusinessCategory)}: ${activeViewDates[0]} - ${activeViewDates[activeViewDates.length - 1]}` : ''}</strong>
-        {loadingMore && <strong>Подгружаем период...</strong>}
+        {loadingMore && <strong role="status">{table && table.shop.id !== selectedShopId
+          ? `Загружаем данные… Пока показан магазин «${table.shop.name}»`
+          : 'Загружаем данные…'}</strong>}
       </div>
 
-      <div className="manager-table-wrap">
+      <div className="manager-table-wrap" aria-busy={loading || loadingMore} inert={!isInventory && (loadingMore || table?.shop.id !== selectedShopId)}>
         {loading
           ? <p className="manager-loading">{isInventory ? (isMarkdown ? 'Загружаем уценку...' : 'Загружаем инвентаризацию...') : 'Загружаем остатки...'}</p>
           : isInventory
             ? renderInventoryTable()
-            : isMilkTable
-            ? renderDashboardTable(orderedRows)
-            : renderDailyTable(orderedRows)}
+            : stockGrid}
       </div>
 
       {isAddProductOpen && (

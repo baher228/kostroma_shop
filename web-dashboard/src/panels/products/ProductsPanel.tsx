@@ -1257,7 +1257,11 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
           {!isInventory && (
             <>
               <button className="secondary" onClick={() => shiftWeek(-1)} disabled={loadingMore}>Прогрузить назад</button>
-              <button className="secondary" onClick={() => windowStart === currentWeekStart ? alignWeek() : setWindowStart(currentWeekStart)} disabled={loadingMore}>Текущая неделя</button>
+              <button className="secondary" onClick={() => {
+                const todayWeek = startOfWeek();
+                if (windowStart === todayWeek) alignWeek();
+                else setWindowStart(todayWeek);
+              }} disabled={loadingMore}>Текущая неделя</button>
               <button className="secondary" onClick={() => shiftWeek(1)} disabled={loadingMore}>Прогрузить дальше</button>
             </>
           )}

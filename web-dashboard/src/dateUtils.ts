@@ -1,4 +1,4 @@
-import { ALLOWED_ORDER_WEEKDAYS, TWO_WEEKS_DAYS } from './dashboardConfig';
+import { ALLOWED_ORDER_WEEKDAYS, TWO_WEEKS_DAYS } from '../../shared/dashboard-config.ts';
 
 export const toDateKey = (date: Date) => {
   const year = date.getFullYear();

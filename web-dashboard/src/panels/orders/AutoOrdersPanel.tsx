@@ -7,19 +7,21 @@ import { formatWeight, messageOf } from '../../shared/format';
 import type { OrderValueEntry, Session, Shop, StockTable } from '../../types';
 import { makeXlsxBlob, xlsxColumnName, type XlsxCell } from '../../export/xlsx';
 import { recommendations } from './recommendations';
+import { groupOrderShops, orderLabelDate } from './orderSheet.ts';
 
 type History = { shop: Shop; stock: StockTable; orders: OrderValueEntry[] };
-type Cell = { packs: number | null; reason: string; actual?: number };
+type Cell = { packs: number | null; reason: string; actual?: number; fallback: boolean };
 type Row = { id: string; name: string; category: string; packWeightKg: number | null; cells: Map<string, Cell> };
 const strategies = { similar: 'Три похожих остатка', norm: 'SAP' };
 
 export function AutoOrdersPanel({ session }: { session: Session }) {
   const [query, setQuery] = useState('');
-  const [measured, setMeasured] = useState(() => addDays(shiftToAllowedOrderDate(addDays(todayDateKey(), 3), -1), -2));
-  const date = measured ? addDays(measured, 2) : '';
+  const [date, setDate] = useState(() => shiftToAllowedOrderDate(todayDateKey(), 1));
+  const measured = date ? addDays(date, -2) : '';
+  const labelDate = date ? orderLabelDate(date) : '';
   const valid = !!date && isAllowedOrderDate(date);
-  const [strategy, setStrategy] = useState<keyof typeof strategies>('similar');
-  const [reserve, setReserve] = useState(0);
+  const [strategy, setStrategy] = useState<keyof typeof strategies>('norm');
+  const [reserve, setReserve] = useState<number | 'auto'>('auto');
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState('');
   const [data, setData] = useState<History[] | null>(null);
@@ -33,8 +35,7 @@ export function AutoOrdersPanel({ session }: { session: Session }) {
     setData(null);
     if (!valid) return;
     async function load() {
-      const shops = (await api.shops.list(session.token)).sort((a,b) =>
-        a.machineNumber - b.machineNumber || a.name.localeCompare(b.name, 'ru'));
+      const shops = await api.shops.list(session.token);
       const from = addDays(measured, -364);
       const result: History[] = [];
       for (let i = 0; active && i < shops.length; i += 4) {
@@ -58,7 +59,9 @@ export function AutoOrdersPanel({ session }: { session: Session }) {
       const actual = new Map(orders.filter(o => o.orderDate === date).map(o => [o.productId, o.packs]));
       recommendations(stock.rows, orders, date, reserve).forEach((r, i) => {
         const row = products.get(r.id) ?? {id:r.id, name:r.name, category:stock.rows[i].category, packWeightKg:stock.rows[i].packWeightKg, cells:new Map<string, Cell>()};
-        row.cells.set(shop.id, {packs:r[strategy], reason:r.reason, actual:actual.get(r.id)});
+        const fallback = strategy === 'similar' && r.fallback;
+        const reason = (fallback ? 'Расчёт SAP · ' : '') + r.reason;
+        row.cells.set(shop.id, {packs:r[strategy], reason, fallback, actual:actual.get(r.id)});
         products.set(r.id, row);
       });
     }
@@ -66,17 +69,25 @@ export function AutoOrdersPanel({ session }: { session: Session }) {
   }, [data, date, reserve, strategy]);
   const visible = rows.filter(r => r.name.toLowerCase().includes(query.trim().toLowerCase()));
   const shops = (data ?? []).map(h => h.shop);
-  const machines = [...new Set(shops.map(s => s.machineNumber))];
-  const groups = machines.map(number => ({number, shops: shops.filter(s => s.machineNumber === number)}));
+  const groups = groupOrderShops(shops).map(({machineNumber, shops}) => ({number: machineNumber, shops}));
   function totals(row: Row, stores: Shop[]) {
     const packs = stores.reduce((sum, s) => sum + (row.cells.get(s.id)?.packs ?? 0), 0);
     const weight = formatWeight(packs, row.packWeightKg);
     return {packs, weight: weight ? Number(weight) : ''};
   }
-  let hits = 0, compared = 0, missing = 0;
+  let hits = 0, compared = 0, missing = 0, fallbacks = 0, proposed = 0, requested = 0;
+  let excess = 0, addedOnZero = 0;
   for (const row of rows) for (const cell of row.cells.values()) {
     if (cell.packs === null) missing++;
-    else if (cell.actual !== undefined) { compared++; if (cell.actual === cell.packs) hits++; }
+    else if (cell.actual !== undefined) {
+      compared++;
+      proposed += cell.packs;
+      requested += cell.actual;
+      excess += Math.max(0, cell.packs - cell.actual);
+      if (cell.actual === 0 && cell.packs > 0) addedOnZero++;
+      if (cell.actual === cell.packs) hits++;
+    }
+    if (cell.fallback) fallbacks++;
   }
   useEffect(() => {
     const el = table.current;
@@ -117,34 +128,39 @@ export function AutoOrdersPanel({ session }: { session: Session }) {
         [...g.shops.map(() => ''), 'ОБЩИЙ ВЕС, КГ', machineWeight(g.shops)].map((value): XlsxCell => ({value, style:2, type: typeof value === 'number' ? 'number' : 'string'})))],
     ];
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(makeXlsxBlob('Заказ ' + formatDateLabel(date), values, merges));
-    link.download = ['СМЗ','автозаказ',date,strategies[strategy],'запас '+reserve].join('_') + '.xlsx';
+    link.href = URL.createObjectURL(makeXlsxBlob('Заказ ' + formatDateLabel(labelDate), values, merges));
+    link.download = ['СМЗ','автозаказ',labelDate,strategies[strategy],'запас '+(reserve === 'auto' ? 'авто' : reserve)].join('_') + '.xlsx';
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   }
-  function shift(step: 1 | -1) { setMeasured(addDays(shiftToAllowedOrderDate(date || todayDateKey(), step), -2)); }
+  function shift(step: 1 | -1) { setDate(shiftToAllowedOrderDate(date || todayDateKey(), step)); }
   return <section className="page-section">
     <PageHeader title="Автозаказ" subtitle="Рекомендации в упаковках по магазинам и машинам."
       action={<RefreshButton onClick={() => setRefresh(n => n + 1)} />} />
     <Feedback error={error} />
     <div className="category-tabs">{BUSINESS_CATEGORIES.map(c => <button key={c} className={c === 'Молоко' ? 'active' : ''} disabled={c !== 'Молоко'} title={c !== 'Молоко' ? 'Расчёт настроен для молока' : undefined}>{c}</button>)}</div>
     <div className="toolbar hero-toolbar auto-order-toolbar">
-      <button className="secondary date-step" aria-label="Предыдущий замер" onClick={() => shift(-1)}>‹</button>
-      <input aria-label="Дата замера" type="date" value={measured} onChange={e => setMeasured(e.target.value)} />
-      <button className="secondary date-step" aria-label="Следующий замер" onClick={() => shift(1)}>›</button>
+      <button className="secondary date-step" aria-label="Предыдущая заявка" onClick={() => shift(-1)}>‹</button>
+      <input aria-label="Дата заявки" type="date" value={date} onChange={e => setDate(e.target.value)} />
+      <button className="secondary date-step" aria-label="Следующая заявка" onClick={() => shift(1)}>›</button>
       <label>Стратегия<select value={strategy} onChange={e => setStrategy(e.target.value as keyof typeof strategies)}>{Object.entries(strategies).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</select></label>
-      <label title="Эта часть упаковки остаётся в резерве при расчёте доступного остатка">Запас
-        <select value={reserve} onChange={e => setReserve(Number(e.target.value))}>
+      <label title="Авто учитывает разброс расхода и недавний рост спроса. Максимум одна упаковка.">Запас
+        <select value={reserve} onChange={e => setReserve(e.target.value === 'auto' ? 'auto' : Number(e.target.value))}>
+          <option value="auto">Авто</option>
           {[0, 0.25, 0.5].map(amount => <option key={amount} value={amount}>{amount ? amount.toLocaleString('ru-RU') + ' уп.' : 'Без запаса'}</option>)}
         </select>
       </label>
       <button disabled={!visible.length} onClick={download}>Скачать</button>
       <div className="auto-order-search"><input className="search-field" placeholder="Поиск по названию" aria-label="Поиск по названию" value={query} onChange={e => setQuery(e.target.value)} /></div>
     </div>
-    {!valid ? <p>Выберите дату замера во вторник, четверг или воскресенье.</p> : !data ? !error && <p role="status">Загрузка остатков и заказов…</p> :
+    {!valid ? <p>Выберите дату заявки во вторник, четверг или субботу.</p> : !data ? !error && <p role="status">Загрузка остатков и заказов…</p> :
     <div className="order-sheet-wrap">
-      <div className="order-sheet-meta"><span className="weekday-badge">{formatWeekdayLabel(date)}</span><strong>Заказ на {formatDateLabel(date)}</strong>
+      <div className="order-sheet-meta"><span className="weekday-badge">{formatWeekdayLabel(labelDate)}</span><strong>Заказ на {formatDateLabel(labelDate)}</strong>
+        <span>Замер: {formatDateLabel(measured)}</span>
         <span>{compared ? 'Совпадения с заявками на эту дату: ' + hits + ' из ' + compared + ' (' + (hits*100/compared).toLocaleString('ru-RU',{maximumFractionDigits:1}) + '%)' : 'Нет заявок для сравнения'}</span>
+        {compared > 0 && <span>По сравнимым позициям — расчёт {proposed} уп., заявки {requested} уп.</span>}
+        {excess > 0 && <span title="Сумма превышений по товарам и магазинам без вычета недобора">Сверх заявок по позициям: {excess} уп. · При нуле у продавца: {addedOnZero} поз.</span>}
+        {fallbacks > 0 && <span>Меньше трёх примеров, применён SAP: {fallbacks}</span>}
         <span>Без рекомендации: {missing}</span><span>Магазинов: {shops.length}</span></div>
       <div className="order-sheet-top-scroll" ref={top} onScroll={e => { if(table.current) table.current.scrollLeft=e.currentTarget.scrollLeft; }}><div style={{width}} /></div>
       <div className="order-sheet-scroll" ref={table} style={{overflowX:'auto'}} onScroll={e => { if(top.current) top.current.scrollLeft=e.currentTarget.scrollLeft; }}>
@@ -160,7 +176,8 @@ export function AutoOrdersPanel({ session }: { session: Session }) {
               const {packs, weight} = totals(row, g.shops);
               const cells = g.shops.map(s => {
               const c = row.cells.get(s.id);
-              return <td key={s.id} className="number-cell" title={c?.packs === null ? c.reason : undefined}>
+              const details = c?.actual === undefined ? c?.reason : c.reason + ' · Заявка: ' + c.actual + ' уп.';
+              return <td key={s.id} className="number-cell" title={details}>
                 {c ? c.packs === null ? '—' : c.packs || '' : '—'}</td>;
               });
               return [...cells, <td key={'total:'+g.number} className="number-cell total-cell">{packs || ''}</td>,

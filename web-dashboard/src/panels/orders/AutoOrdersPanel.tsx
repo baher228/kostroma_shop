@@ -1,3 +1,4 @@
+import { sortProductsLikeImage } from '../../productOrdering';
 import { ProductListActions } from '../products/ProductListActions';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
@@ -12,7 +13,7 @@ import { groupOrderShops, orderLabelDate } from './orderSheet.ts';
 
 type History = { shop: Shop; stock: StockTable; orders: OrderValueEntry[] };
 type Cell = { packs: number | null; reason: string; actual?: number; fallback: boolean };
-type Row = { id: string; name: string; category: string; packWeightKg: number | null; cells: Map<string, Cell> };
+type Row = { manualPosition?: number | null; id: string; name: string; category: string; packWeightKg: number | null; cells: Map<string, Cell> };
 const strategies = { similar: 'Три похожих остатка', norm: 'SAP' };
 
 export function AutoOrdersPanel({ session }: { session: Session }) {
@@ -59,15 +60,14 @@ export function AutoOrdersPanel({ session }: { session: Session }) {
     for (const {shop, stock, orders} of data ?? []) {
       const actual = new Map(orders.filter(o => o.orderDate === date).map(o => [o.productId, o.packs]));
       recommendations(stock.rows, orders, date, reserve).forEach((r, i) => {
-        const row = products.get(r.id) ?? {id:r.id, name:r.name, category:stock.rows[i].category, packWeightKg:stock.rows[i].packWeightKg, cells:new Map<string, Cell>()};
+        const row = products.get(r.id) ?? {id:r.id, name:r.name, manualPosition:stock.rows[i].manualPosition, category:stock.rows[i].category, packWeightKg:stock.rows[i].packWeightKg, cells:new Map<string, Cell>()};
         const fallback = strategy === 'similar' && r.fallback;
         const reason = (fallback ? 'Расчёт SAP · ' : '') + r.reason;
         row.cells.set(shop.id, {packs:r[strategy], reason, fallback, actual:actual.get(r.id)});
         products.set(r.id, row);
       });
     }
-    if (data?.[0]?.stock.rows.some(row => row.manualPosition != null)) return [...products.values()];
-    return [...products.values()].sort((a,b) => a.category.localeCompare(b.category, 'ru') || a.name.localeCompare(b.name, 'ru'));
+    return sortProductsLikeImage([...products.values()]);
   }, [data, date, reserve, strategy]);
   const visible = rows.filter(r => r.name.toLowerCase().includes(query.trim().toLowerCase()));
   const shops = (data ?? []).map(h => h.shop);

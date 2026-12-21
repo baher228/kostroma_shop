@@ -1793,7 +1793,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
     await onLogout();
   };
 
-  if (loading) {
+  if (loading && activeTab !== 'orderSheet') {
     return (
       <SafeAreaView style={styles.loadingScreen}>
         <ActivityIndicator size="large" color="#2f6f4f" />

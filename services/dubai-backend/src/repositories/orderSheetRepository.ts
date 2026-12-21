@@ -1,3 +1,4 @@
+import { listProductSubcategories } from './stockRepository';
 import { opsDb } from '../db/opsDb';
 import { DEFAULT_BUSINESS_CATEGORY } from '../domain/types';
 import type { BusinessCategory, Shop } from '../domain/types';
@@ -22,6 +23,7 @@ export type OrderSheet = {
   date: string;
   shops: Shop[];
   rows: OrderSheetRow[];
+  subcategories: string[];
 };
 
 type AggRow = {
@@ -55,7 +57,7 @@ const toNullableNumber = (value: number | string | null): number | null =>
   value === null ? null : Number(value);
 
 export const getOrderSheet = async (date: string, businessCategory: BusinessCategory = DEFAULT_BUSINESS_CATEGORY): Promise<OrderSheet> => {
-  const [shopsResult, productsResult, ordersResult] = await Promise.all([
+  const [shopsResult, productsResult, ordersResult, categories] = await Promise.all([
     opsDb.query<{ id: string; name: string; machine_number: number }>(
       `SELECT id, name, machine_number FROM shops ORDER BY machine_number ASC, created_at ASC, name ASC;`,
     ),
@@ -81,6 +83,7 @@ export const getOrderSheet = async (date: string, businessCategory: BusinessCate
        WHERE order_date = $1::date;`,
       [date],
     ),
+    listProductSubcategories(),
   ]);
 
   const shops: Shop[] = shopsResult.rows.map((r: { id: string; name: string; machine_number: number }) => ({
@@ -121,7 +124,7 @@ export const getOrderSheet = async (date: string, businessCategory: BusinessCate
     };
   });
 
-  return { date, shops, rows };
+  return { date, shops, rows, subcategories: categories[businessCategory] };
 };
 
 export const listOrderSheetValues = async (

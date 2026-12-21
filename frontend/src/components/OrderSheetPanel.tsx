@@ -23,7 +23,7 @@ import { decimalDraft, roundQuantity } from '../../../shared/decimal-input';
 
 type OrderSheetPanelProps = {
   session: Session;
-  productActions: (category: BusinessCategory, rows: OrderSheetRow[], reload: () => Promise<void>) => React.ReactNode;
+  productActions: (category: BusinessCategory, rows: OrderSheetRow[], reload: () => Promise<void>, subcategories?: string[]) => React.ReactNode;
 };
 
 type MachineGroup = {
@@ -381,7 +381,7 @@ export const OrderSheetPanel = ({ session, productActions }: OrderSheetPanelProp
         style={styles.searchInput}
       />
 
-      {sheet && !loading && productActions(activeBusinessCategory, sheet.rows, () => loadSheet(date))}
+      {sheet && !loading && productActions(activeBusinessCategory, sheet.rows, () => loadSheet(date), sheet.subcategories)}
       {!!error && <Text style={styles.error}>{error}</Text>}
 
       {sheet && (

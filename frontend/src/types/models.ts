@@ -244,6 +244,7 @@ export type OrderSheet = {
   date: string;
   shops: Shop[];
   rows: OrderSheetRow[];
+  subcategories?: ProductCategory[];
 };
 
 export type DeliverySupplier = {

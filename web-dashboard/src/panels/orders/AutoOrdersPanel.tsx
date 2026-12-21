@@ -1,3 +1,4 @@
+import { ProductListActions } from '../products/ProductListActions';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
 import { Feedback, PageHeader, RefreshButton } from '../../components/ui';
@@ -65,6 +66,7 @@ export function AutoOrdersPanel({ session }: { session: Session }) {
         products.set(r.id, row);
       });
     }
+    if (data?.[0]?.stock.rows.some(row => row.manualPosition != null)) return [...products.values()];
     return [...products.values()].sort((a,b) => a.category.localeCompare(b.category, 'ru') || a.name.localeCompare(b.name, 'ru'));
   }, [data, date, reserve, strategy]);
   const visible = rows.filter(r => r.name.toLowerCase().includes(query.trim().toLowerCase()));
@@ -150,6 +152,7 @@ export function AutoOrdersPanel({ session }: { session: Session }) {
           {[0, 0.25, 0.5].map(amount => <option key={amount} value={amount}>{amount ? amount.toLocaleString('ru-RU') + ' уп.' : 'Без запаса'}</option>)}
         </select>
       </label>
+      <ProductListActions session={session} category="Молоко" rows={data?.[0]?.stock.rows} onSaved={() => setRefresh(n => n + 1)} />
       <button disabled={!visible.length} onClick={download}>Скачать</button>
       <div className="auto-order-search"><input className="search-field" placeholder="Поиск по названию" aria-label="Поиск по названию" value={query} onChange={e => setQuery(e.target.value)} /></div>
     </div>

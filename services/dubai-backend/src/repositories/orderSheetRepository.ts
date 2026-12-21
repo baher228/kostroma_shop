@@ -3,6 +3,8 @@ import { DEFAULT_BUSINESS_CATEGORY } from '../domain/types';
 import type { BusinessCategory, Shop } from '../domain/types';
 
 export type OrderSheetRow = {
+  manualPosition?: number | null;
+  isActive?: boolean;
   productId: string;
   productName: string;
   category: string;
@@ -36,6 +38,8 @@ export type OrderSheetValueEntry = {
 };
 
 type ProductRow = {
+  manual_position: number | null;
+  is_active: boolean;
   id: string;
   name: string;
   category: string | null;
@@ -56,7 +60,7 @@ export const getOrderSheet = async (date: string, businessCategory: BusinessCate
       `SELECT id, name, machine_number FROM shops ORDER BY machine_number ASC, created_at ASC, name ASC;`,
     ),
     opsDb.query<ProductRow>(
-      `SELECT id, name, business_category, category, pack_type, units_in_pack, pack_weight_kg, shelf_life_days, unit_price_rub_vat
+      `SELECT id, name, manual_position, is_active, business_category, category, pack_type, units_in_pack, pack_weight_kg, shelf_life_days, unit_price_rub_vat
        FROM stock_products
        WHERE business_category = $1
          AND (
@@ -68,7 +72,7 @@ export const getOrderSheet = async (date: string, businessCategory: BusinessCate
                AND historical_values.order_date = $2::date
            )
          )
-       ORDER BY is_active DESC, display_order ASC NULLS LAST, created_at ASC, name ASC;`,
+       ORDER BY is_active DESC, manual_position ASC NULLS LAST, display_order ASC NULLS LAST, created_at ASC, name ASC;`,
       [businessCategory, date],
     ),
     opsDb.query<AggRow>(
@@ -102,6 +106,8 @@ export const getOrderSheet = async (date: string, businessCategory: BusinessCate
     }
     return {
       productId: product.id,
+      manualPosition: product.manual_position,
+      isActive: product.is_active,
       productName: product.name,
       category: product.category ?? 'Йогурты',
       businessCategory: product.business_category ?? businessCategory,

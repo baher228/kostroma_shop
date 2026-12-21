@@ -3,6 +3,7 @@ import { ZodError } from 'zod';
 import { AuthorizedOpsRequest, requireOpsRole, requireOpsScope } from '../auth/middleware';
 import {
   createStockProduct,
+  ProductListConflict,
   addProductSubcategory,
   getPreviousInventory,
   getShopOrderValues,
@@ -111,6 +112,10 @@ export const registerStockRoutes = (app: Express) => {
         res.status(400).json({ message: toValidationMessage(error) });
         return;
       }
+      if (error instanceof ProductListConflict) {
+        res.status(409).json({ message: 'Список товаров изменился. Обновите страницу и повторите действие.' });
+        return;
+      }
       const code = (error as { code?: string })?.code;
       if (code === '23505') {
         res.status(409).json({ message: 'A product with that name already exists.' });
@@ -211,6 +216,10 @@ export const registerStockRoutes = (app: Express) => {
     } catch (error) {
       if (error instanceof ZodError) {
         res.status(400).json({ message: toValidationMessage(error) });
+        return;
+      }
+      if (error instanceof ProductListConflict) {
+        res.status(409).json({ message: 'Список товаров изменился. Обновите страницу и повторите действие.' });
         return;
       }
       const code = (error as { code?: string })?.code;

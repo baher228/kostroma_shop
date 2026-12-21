@@ -1,6 +1,7 @@
 import { listOrderSheetValues, upsertOrderSheetValue } from '../repositories/orderSheetRepository';
 import {
   createProduct,
+  saveWithPlacement,
   createProductSubcategory,
   createInventorySubmission,
   deleteProduct,
@@ -31,12 +32,15 @@ export const getVisibleStockTable = (
   query: z.infer<typeof listStockTableQuerySchema>,
 ) => getStockTable(viewer, query);
 
-export const createStockProduct = (payload: z.infer<typeof createRowSchema>) => createProduct(payload);
+export { ProductListConflict } from '../repositories/stockRepository';
+
+export const createStockProduct = ({ placement, ...payload }: z.infer<typeof createRowSchema>) =>
+  saveWithPlacement(placement, 'create', () => createProduct(payload));
 
 export const updateStockProduct = (
   productId: string,
-  payload: z.infer<typeof updateProductSchema>,
-) => updateProduct(productId, payload);
+  { placement, ...payload }: z.infer<typeof updateProductSchema>,
+) => saveWithPlacement(placement, 'move', () => updateProduct(productId, payload));
 
 export const updateStockProductMeta = (
   productId: string,

@@ -269,6 +269,8 @@ export type BusinessCategory = 'Хлеб' | 'Молоко' | 'Деликатес
 export type ProductCategory = string;
 
 export type Product = {
+  manualPosition?: number | null;
+  isActive?: boolean;
   productId: string;
   name: string;
   businessCategory: BusinessCategory;
@@ -388,6 +390,8 @@ export type SellerOrder = {
 };
 
 export type OrderSheetRow = {
+  manualPosition?: number | null;
+  isActive?: boolean;
   productId: string;
   productName: string;
   businessCategory: BusinessCategory;

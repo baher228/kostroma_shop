@@ -1,3 +1,4 @@
+import { ProductListActions } from '../products/ProductListActions';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
 import { Feedback, PageHeader, RefreshButton } from '../../components/ui';
@@ -306,6 +307,8 @@ export const OrdersPanel = ({ session }: { session: Session }) => {
         <button className="secondary date-step" onClick={() => shiftDate(-1)} aria-label="Предыдущая дата заказа">‹</button>
         <input type="date" value={inputDate} onChange={(event) => setInputDate(event.target.value)} />
         <button className="secondary date-step" onClick={() => shiftDate(1)} aria-label="Следующая дата заказа">›</button>
+        <ProductListActions key={activeBusinessCategory} session={session} category={activeBusinessCategory}
+          rows={sheet?.rows} disabled={loading} onSaved={() => void load()} />
         <button onClick={() => void downloadSheet()}>Скачать</button>
         <input
           className="search-field"

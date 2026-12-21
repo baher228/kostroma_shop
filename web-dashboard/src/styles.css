@@ -5022,6 +5022,16 @@ input[type='datetime-local'] {
   justify-content: flex-end;
 }
 
+.product-list-form,
+.product-list-form .product-edit-field {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.product-list-form select {
+  width: 100%;
+  min-width: 0;
+}
+
 .product-edit-field {
   display: grid;
   gap: 4px;

@@ -1,4 +1,4 @@
-import { opsDb } from '../db/opsDb';
+import { opsDb, withOpsTransaction } from '../db/opsDb';
 import { DEFAULT_BUSINESS_CATEGORY, DEFAULT_PRODUCT_CATEGORY, BUSINESS_CATEGORIES } from '../domain/types';
 import type { BusinessCategory, InventorySubmission, OpsTokenClaims, ProductCategory, Shop, StockProduct, StockTable, StockTableRow } from '../domain/types';
 
@@ -9,6 +9,8 @@ type ShopDbRow = {
 };
 
 type ProductDbRow = {
+  manual_position: number | null;
+  is_active: boolean;
   id: string;
   name: string;
   business_category: BusinessCategory | null;
@@ -321,10 +323,60 @@ export const listProducts = async (): Promise<StockProduct[]> => {
       SELECT id, name, business_category, category, pack_type, units_in_pack, pack_weight_kg, order_quantum, shelf_life_days, unit_price_rub_vat, min_stock_units, max_stock_units
       FROM stock_products
       WHERE is_active = TRUE
-      ORDER BY business_category ASC, display_order ASC NULLS LAST, created_at ASC, name ASC;
+      ORDER BY business_category ASC, manual_position ASC NULLS LAST, display_order ASC NULLS LAST, created_at ASC, name ASC;
     `,
   );
   return result.rows.map(mapProduct);
+};
+
+export class ProductListConflict extends Error {}
+
+type Placement = { orderedIds: string[]; beforeId: string | null };
+type PositionRow = { id: string; manual_position: number | null };
+
+export const saveWithPlacement = async <T extends StockProduct | null>(
+  placement: Placement | undefined,
+  operation: 'create' | 'move',
+  save: () => Promise<T>,
+): Promise<T> => {
+  if (!placement) return save();
+  return withOpsTransaction(async () => {
+    // Serialize list edits before the insert/update, including the first insertion into an empty list.
+    await opsDb.query('LOCK TABLE stock_products IN SHARE ROW EXCLUSIVE MODE');
+    const product = await save();
+    if (!product) return product;
+    const { rows }: { rows: PositionRow[] } = await opsDb.query<PositionRow>(
+      `SELECT id, manual_position FROM stock_products
+       WHERE business_category = $1 AND is_active
+       ORDER BY manual_position NULLS LAST, display_order NULLS LAST, created_at, name`,
+      [product.businessCategory],
+    );
+    const { orderedIds, beforeId } = placement;
+    const snapshot = operation === 'create' ? rows.filter(row => row.id !== product.id) : rows;
+    const active = new Set(snapshot.map(row => row.id));
+    if (!rows.some(row => row.id === product.id) || orderedIds.length !== active.size ||
+        new Set(orderedIds).size !== active.size || orderedIds.some(id => !active.has(id))) {
+      throw new ProductListConflict();
+    }
+
+    // Before the first move the clients apply their shared category and product ranks.
+    // Once positioned, reject a stale snapshot even when only the order changed.
+    const positioned = snapshot.filter(row => row.manual_position !== null);
+    if (positioned.some((row, index) => orderedIds[index] !== row.id)) {
+      throw new ProductListConflict();
+    }
+    const ids = orderedIds.filter(id => id !== product.id);
+    const index = beforeId === null ? ids.length : ids.indexOf(beforeId);
+    if (index < 0) throw new ProductListConflict();
+    ids.splice(index, 0, product.id);
+    await opsDb.query(
+      `UPDATE stock_products AS product SET manual_position = list.position::int
+       FROM unnest($1::text[]) WITH ORDINALITY AS list(id, position)
+       WHERE product.id = list.id AND product.manual_position IS DISTINCT FROM list.position`,
+      [ids],
+    );
+    return product;
+  });
 };
 
 export const createProduct = async (input: CreateProductInput): Promise<StockProduct> => {
@@ -444,6 +496,7 @@ export const updateProduct = async (
     addUpdate('name', patch.name?.trim());
   }
   if (Object.prototype.hasOwnProperty.call(patch, 'businessCategory')) {
+    updates.push(`manual_position = CASE WHEN business_category = $${index} THEN manual_position END`);
     addUpdate('business_category', patch.businessCategory);
   }
   if (Object.prototype.hasOwnProperty.call(patch, 'category')) {
@@ -617,7 +670,7 @@ export const getStockTable = async (
     opsDb.query<ProductDbRow>(
       `
         SELECT id, name, business_category, category, pack_type, units_in_pack, pack_weight_kg, order_quantum, shelf_life_days, unit_price_rub_vat
-               , min_stock_units, max_stock_units, inventory_price_rub, markdown_price_rub
+               , min_stock_units, max_stock_units, inventory_price_rub, markdown_price_rub, manual_position, is_active
         FROM stock_products
         WHERE business_category = $1
           AND (
@@ -644,7 +697,7 @@ export const getStockTable = async (
               )
             )
           )
-        ORDER BY is_active DESC, display_order ASC NULLS LAST, created_at ASC, name ASC;
+        ORDER BY is_active DESC, manual_position ASC NULLS LAST, display_order ASC NULLS LAST, created_at ASC, name ASC;
       `,
       [businessCategory, shop.id, range.from, range.to, !isInventory],
     ),
@@ -764,6 +817,8 @@ export const getStockTable = async (
     }
     return {
       productId: product.id,
+      manualPosition: product.manual_position,
+      isActive: product.is_active,
       name: product.name,
       businessCategory: product.business_category && BUSINESS_CATEGORIES.includes(product.business_category) ? product.business_category : businessCategory,
       category: product.category?.trim() || DEFAULT_PRODUCT_CATEGORY,
@@ -839,7 +894,7 @@ export const createInventorySubmission = async (
               'inventoryPrice', products.${priceColumnFor(kind)},
               'quantity', inventory_value.value
             )
-            ORDER BY products.display_order ASC NULLS LAST, products.created_at ASC, products.name ASC
+            ORDER BY products.manual_position ASC NULLS LAST, products.display_order ASC NULLS LAST, products.created_at ASC, products.name ASC
           ),
           '[]'::jsonb
         )

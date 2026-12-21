@@ -84,6 +84,11 @@ export const loginSchema = z.object({
 
 const orderQuantumSchema = z.number().min(0.001).max(99999).multipleOf(0.001).nullable().optional();
 
+const placementSchema = z.object({
+  orderedIds: z.array(z.string().min(1).max(100)).max(5000),
+  beforeId: z.string().min(1).max(100).nullable(),
+}).strict().optional();
+
 export const createRowSchema = z.object({
   name: z.string().trim().min(2).max(140),
   businessCategory: businessCategorySchema.optional().default(DEFAULT_BUSINESS_CATEGORY),
@@ -92,6 +97,7 @@ export const createRowSchema = z.object({
   unitsInPack: z.number().int().positive().max(9999),
   packWeightKg: z.number().positive().max(99999),
   orderQuantum: orderQuantumSchema,
+  placement: placementSchema,
   shelfLifeDays: z.number().int().positive().max(9999),
   unitPriceRubVat: z.number().min(0).max(999999),
   minStockUnits: z.number().int().min(0).max(999999),
@@ -250,6 +256,7 @@ export const updateProductSchema = z
     unitsInPack: z.number().int().positive().max(9999).optional(),
     packWeightKg: z.number().positive().max(99999).optional(),
     orderQuantum: orderQuantumSchema,
+    placement: placementSchema,
     shelfLifeDays: z.number().int().positive().max(9999).optional(),
     unitPriceRubVat: z.number().min(0).max(999999).optional(),
     minStockUnits: z.number().int().min(0).max(999999).optional(),

@@ -1,8 +1,11 @@
+import { listProductSubcategories } from './stockRepository';
 import { opsDb } from '../db/opsDb';
 import { DEFAULT_BUSINESS_CATEGORY } from '../domain/types';
 import type { BusinessCategory, Shop } from '../domain/types';
 
 export type OrderSheetRow = {
+  manualPosition?: number | null;
+  isActive?: boolean;
   productId: string;
   productName: string;
   category: string;
@@ -20,6 +23,7 @@ export type OrderSheet = {
   date: string;
   shops: Shop[];
   rows: OrderSheetRow[];
+  subcategories: string[];
 };
 
 type AggRow = {
@@ -36,6 +40,8 @@ export type OrderSheetValueEntry = {
 };
 
 type ProductRow = {
+  manual_position: number | null;
+  is_active: boolean;
   id: string;
   name: string;
   category: string | null;
@@ -51,12 +57,12 @@ const toNullableNumber = (value: number | string | null): number | null =>
   value === null ? null : Number(value);
 
 export const getOrderSheet = async (date: string, businessCategory: BusinessCategory = DEFAULT_BUSINESS_CATEGORY): Promise<OrderSheet> => {
-  const [shopsResult, productsResult, ordersResult] = await Promise.all([
+  const [shopsResult, productsResult, ordersResult, categories] = await Promise.all([
     opsDb.query<{ id: string; name: string; machine_number: number }>(
       `SELECT id, name, machine_number FROM shops ORDER BY machine_number ASC, created_at ASC, name ASC;`,
     ),
     opsDb.query<ProductRow>(
-      `SELECT id, name, business_category, category, pack_type, units_in_pack, pack_weight_kg, shelf_life_days, unit_price_rub_vat
+      `SELECT id, name, manual_position, is_active, business_category, category, pack_type, units_in_pack, pack_weight_kg, shelf_life_days, unit_price_rub_vat
        FROM stock_products
        WHERE business_category = $1
          AND (
@@ -68,7 +74,7 @@ export const getOrderSheet = async (date: string, businessCategory: BusinessCate
                AND historical_values.order_date = $2::date
            )
          )
-       ORDER BY is_active DESC, display_order ASC NULLS LAST, created_at ASC, name ASC;`,
+       ORDER BY is_active DESC, manual_position ASC NULLS LAST, display_order ASC NULLS LAST, created_at ASC, name ASC;`,
       [businessCategory, date],
     ),
     opsDb.query<AggRow>(
@@ -77,6 +83,7 @@ export const getOrderSheet = async (date: string, businessCategory: BusinessCate
        WHERE order_date = $1::date;`,
       [date],
     ),
+    listProductSubcategories(),
   ]);
 
   const shops: Shop[] = shopsResult.rows.map((r: { id: string; name: string; machine_number: number }) => ({
@@ -102,6 +109,8 @@ export const getOrderSheet = async (date: string, businessCategory: BusinessCate
     }
     return {
       productId: product.id,
+      manualPosition: product.manual_position,
+      isActive: product.is_active,
       productName: product.name,
       category: product.category ?? 'Йогурты',
       businessCategory: product.business_category ?? businessCategory,
@@ -115,7 +124,7 @@ export const getOrderSheet = async (date: string, businessCategory: BusinessCate
     };
   });
 
-  return { date, shops, rows };
+  return { date, shops, rows, subcategories: categories[businessCategory] };
 };
 
 export const listOrderSheetValues = async (

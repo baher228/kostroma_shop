@@ -1,4 +1,5 @@
 export type ProductOrderLike = {
+  manualPosition?: number | null;
   category: string;
   name: string;
 };
@@ -150,6 +151,9 @@ const compareOptionalNumbers = (left: number | undefined, right: number | undefi
 export const sortProductsLikeImage = <T extends ProductOrderLike>(rows: T[]): T[] => {
   const withIndex = rows.map((row, index) => ({ row, index }));
   withIndex.sort((left, right) => {
+    const placement = compareOptionalNumbers(left.row.manualPosition ?? undefined, right.row.manualPosition ?? undefined);
+    if (placement !== null) return placement;
+
     const leftCategoryRank = PRODUCT_CATEGORY_RANK.get(left.row.category);
     const rightCategoryRank = PRODUCT_CATEGORY_RANK.get(right.row.category);
     const categoryComparison = compareOptionalNumbers(leftCategoryRank, rightCategoryRank);
@@ -168,3 +172,20 @@ export const sortProductsLikeImage = <T extends ProductOrderLike>(rows: T[]): T[
   });
   return withIndex.map(({ row }) => row);
 };
+
+export type ProductPlacement = { orderedIds: string[]; beforeId: string | null };
+
+type CatalogRow = {
+  productId: string;
+  category: string;
+  manualPosition?: number | null;
+  isActive?: boolean;
+} & ({ name: string } | { productName: string });
+
+export const placementOptions = (rows: CatalogRow[]) =>
+  sortProductsLikeImage(rows.filter(row => row.isActive !== false).map(row => ({
+    productId: row.productId,
+    name: 'productName' in row ? row.productName : row.name,
+    category: row.category,
+    manualPosition: row.manualPosition,
+  })));

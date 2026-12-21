@@ -1,3 +1,4 @@
+import type { ProductPlacement } from '../../../shared/product-ordering';
 import { BusinessCategory, InventorySubmission, OrderValueEntry, ProductCategory, StockTable } from '../types/models';
 import { request } from './http';
 
@@ -30,6 +31,7 @@ type ProductResponse = {
 };
 
 export type CreateProductPayload = {
+  placement?: ProductPlacement;
   name: string;
   businessCategory: BusinessCategory;
   category: ProductCategory;
@@ -124,6 +126,10 @@ export const stockApi = {
       body: payload,
     });
     return result.product;
+  },
+
+  moveProduct: async (token: string, productId: string, placement: ProductPlacement) => {
+    await request<ProductResponse>(`/api/stock/products/${productId}`, { method: 'PATCH', token, body: { placement } });
   },
 
   updateProductMeta: async (

@@ -1,3 +1,5 @@
+import { placementOptions } from '../../../shared/product-ordering';
+import { ProductPicker } from '../components/ProductPicker';
 ﻿import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
@@ -68,7 +70,7 @@ import { isBreadSectionBreakProduct, managerProductName } from '../../../shared/
 import { mgOrderAmount } from '../../../shared/mg-order-amount';
 import { isTabletEntryOpenForDate, isTabletEntryOpenToday } from '../../../shared/entry-window';
 import { useMinuteClock } from '../hooks/useMinuteClock';
-import { InventorySubmission, ProductCategory, Session, Shop, StockTable, StockTableRow } from '../types/models';
+import { InventorySubmission, OrderSheetRow, ProductCategory, Session, Shop, StockTable, StockTableRow } from '../types/models';
 import { BusinessCategoryTabs } from '../components/BusinessCategoryTabs';
 import {
   InventoryDateTimeBar,
@@ -386,7 +388,16 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
   const [pendingKeys, setPendingKeys] = useState<Record<string, boolean>>({});
   const [isShopPickerOpen, setIsShopPickerOpen] = useState(false);
 
-  const [isAddProductModalOpen, setIsAddProductModalOpen] = useState(false);
+  const [productDialog, setProductDialog] = useState<{
+    action: 'add' | 'move';
+    category: BusinessCategory;
+    products: ReturnType<typeof placementOptions>;
+    subcategories: ProductCategory[];
+    reload: () => Promise<void>;
+  } | null>(null);
+  const [movingId, setMovingId] = useState('');
+  const [beforeId, setBeforeId] = useState('');
+  const destinations = productDialog?.products.filter(item => item.productId !== movingId) ?? [];
   const [newProductName, setNewProductName] = useState('');
   const [newProductCategory, setNewProductCategory] = useState<ProductCategory | null>(null);
   const [newProductPackType, setNewProductPackType] = useState('');
@@ -419,7 +430,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
   const [editingValue, setEditingValue] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
   useBlockAutoAppUpdate(
-    editingCell !== null || savingEdit || isAddProductModalOpen || addingProduct || isShopPickerOpen ||
+    editingCell !== null || savingEdit || productDialog !== null || addingProduct || isShopPickerOpen ||
     previousInventory !== null || submittingInventory || Object.values(pendingKeys).some(Boolean),
   );
 
@@ -545,10 +556,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
     return nextRows;
   }, [table, query, canManage]);
 
-  const activeSubcategories = useMemo(
-    () => (table?.subcategories?.length ? table.subcategories : [...PRODUCT_CATEGORIES]),
-    [table?.subcategories],
-  );
+  const activeSubcategories = productDialog?.subcategories ?? [];
 
   const isMilkTable = activeBusinessCategory === 'Молоко';
   const usesMilkTones = (['Хлеб', 'Деликатесы', 'Сыр', 'Мороженое', 'Курица'] as BusinessCategory[]).includes(activeBusinessCategory);
@@ -951,7 +959,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
     return parsed;
   };
 
-  const buildNewProductPayload = (): CreateProductPayload => {
+  const buildNewProductPayload = (category: BusinessCategory): CreateProductPayload => {
     const normalizedName = newProductName.trim();
     const packType = newProductPackType.trim();
     if (!normalizedName) {
@@ -970,7 +978,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
 
     return {
       name: normalizedName,
-      businessCategory: activeBusinessCategory,
+      businessCategory: category,
       category: productCategory,
       packType,
       unitsInPack: parseRequiredInteger('Штук в упаковке', newProductUnitsInPack),
@@ -982,26 +990,51 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
     };
   };
 
-  const addProduct = async () => {
-    if (!canManage) {
-      return;
-    }
-    let payload: CreateProductPayload;
-    try {
-      payload = buildNewProductPayload();
-    } catch (validationError) {
-      Alert.alert('Новый товар', errorMessage(validationError));
-      return;
-    }
+  const productActions = (
+    category: BusinessCategory,
+    rows: StockTableRow[] | OrderSheetRow[],
+    reload: () => Promise<void>,
+    subcategories?: ProductCategory[],
+  ) => {
+    if (!canManage || rows.some(row => row.businessCategory !== category)) return null;
+    const open = (action: 'add' | 'move') => {
+      const products = placementOptions(rows);
+      const categories = subcategories?.length ? subcategories : [...new Set(products.map(item => item.category))];
+      resetProductForm();
+      setMovingId('');
+      setBeforeId('');
+      setProductDialog({ action, category, products, subcategories: categories.length ? categories : [category], reload });
+    };
+    return (
+      <View style={styles.controlButtons}>
+        <Pressable style={styles.primaryButton} onPress={() => open('add')}>
+          <Text style={styles.primaryButtonText}>Добавить товар</Text>
+        </Pressable>
+        {rows.filter(row => row.isActive !== false).length > 1 && (
+          <Pressable style={styles.secondaryButton} onPress={() => open('move')}>
+            <Text style={styles.secondaryButtonText}>Переместить товар</Text>
+          </Pressable>
+        )}
+      </View>
+    );
+  };
+
+  const saveProduct = async () => {
+    if (!canManage || !productDialog || addingProduct) return;
+    const placement = { orderedIds: productDialog.products.map(item => item.productId), beforeId: beforeId || null };
     try {
       setAddingProduct(true);
-      await stockApi.createProduct(session.token, payload);
-      resetProductForm();
-      setIsAddProductModalOpen(false);
-      await loadTable();
-      setError('');
-    } catch (createError) {
-      setError(errorMessage(createError));
+      if (productDialog.action === 'move') {
+        if (!movingId) throw new Error('Выберите товар.');
+        await stockApi.moveProduct(session.token, movingId, placement);
+      } else {
+        await stockApi.createProduct(session.token, { ...buildNewProductPayload(productDialog.category), placement });
+      }
+      setProductDialog(null);
+      await productDialog.reload();
+      if (activeTab === 'orderSheet') await loadTable();
+    } catch (err) {
+      Alert.alert('Список товаров', errorMessage(err));
     } finally {
       setAddingProduct(false);
     }
@@ -1603,6 +1636,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
               onChangeTime={setInventoryTime}
             />
           )}
+          {table && !loading && productActions(activeBusinessCategory, table.rows, loadTable, table.subcategories)}
           {canManage && !isInventory && (
             <>
               <View style={styles.rangeButtons}>
@@ -1622,9 +1656,6 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                   <Text style={styles.calendarNavButtonText}>+1 нед.</Text>
                 </Pressable>
               </View>
-              <Pressable style={styles.primaryButton} onPress={() => setIsAddProductModalOpen(true)}>
-                <Text style={styles.primaryButtonText}>Добавить товар</Text>
-              </Pressable>
               <Pressable style={styles.secondaryButton} onPress={() => void exportDashboard()}>
                 <Text style={styles.secondaryButtonText}>Экспорт в Excel</Text>
               </Pressable>
@@ -1736,7 +1767,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
     if (activeTab === 'orderSheet') {
       return (
         <View style={styles.tabContentWrap}>
-          <OrderSheetPanel session={session} />
+          <OrderSheetPanel session={session} productActions={productActions} />
         </View>
       );
     }
@@ -1762,7 +1793,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
     await onLogout();
   };
 
-  if (loading) {
+  if (loading && activeTab !== 'orderSheet') {
     return (
       <SafeAreaView style={styles.loadingScreen}>
         <ActivityIndicator size="large" color="#2f6f4f" />
@@ -1815,129 +1846,143 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
       </View>
 
       <Modal
-        visible={isAddProductModalOpen}
+        visible={productDialog !== null}
         transparent
         animationType="fade"
-        onRequestClose={() => setIsAddProductModalOpen(false)}
+        onRequestClose={() => { if (!addingProduct) setProductDialog(null); }}
       >
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Новый товар</Text>
+            <Text style={styles.modalTitle}>{productDialog?.action === 'move' ? 'Переместить товар' : 'Новый товар'}</Text>
             <ScrollView style={styles.modalBody} contentContainerStyle={styles.modalBodyContent} keyboardShouldPersistTaps="handled">
-              <Text style={styles.formLabel}>Название</Text>
-              <TextInput
-                value={newProductName}
-                onChangeText={setNewProductName}
-                style={styles.modalInput}
-                placeholder="Введите название товара"
-                placeholderTextColor="#7a8b7f"
-                autoFocus
-                maxLength={140}
-              />
-              <Text style={styles.formLabel}>Подкатегория *</Text>
-              <View style={styles.categoryPicker}>
-                {activeSubcategories.map((category) => {
-                  const active = newProductCategory === category;
-                  return (
-                    <Pressable
-                      key={category}
-                      style={[styles.categoryChip, active && styles.categoryChipActive]}
-                      onPress={() => setNewProductCategory(category)}
-                    >
-                      <Text style={[styles.categoryChipText, active && styles.categoryChipTextActive]}>{categoryDisplayName(category, activeSubcategories)}</Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-              <Text style={styles.formLabel}>Тип упаковки</Text>
-              <TextInput
-                value={newProductPackType}
-                onChangeText={setNewProductPackType}
-                style={styles.modalInput}
-                placeholder="ПЭТ, стакан, коробка..."
-                placeholderTextColor="#7a8b7f"
-                maxLength={40}
-              />
-              <View style={styles.productFieldsGrid}>
-                <View style={styles.productField}>
-                  <Text style={styles.formLabel}>Штук в упаковке</Text>
+              <Text>Порядок в категории общий для всех магазинов и разделов.</Text>
+              {productDialog?.action === 'move' && (
+                <ProductPicker options={productDialog.products} value={movingId} onSelect={id => {
+                  setMovingId(id);
+                  setBeforeId('');
+                }} />
+              )}
+              {(productDialog?.action === 'add' || movingId !== '') && (
+                <ProductPicker destination options={destinations} value={beforeId} onSelect={setBeforeId} />
+              )}
+              {productDialog?.action === 'add' && (
+                <>
+                  <Text style={styles.formLabel}>Название</Text>
                   <TextInput
-                    value={newProductUnitsInPack}
-                    onChangeText={(value) => setNewProductUnitsInPack(sanitizeIntegerInput(value, 4))}
+                    value={newProductName}
+                    onChangeText={setNewProductName}
                     style={styles.modalInput}
-                    placeholder="6"
+                    placeholder="Введите название товара"
                     placeholderTextColor="#7a8b7f"
-                    keyboardType="number-pad"
+                    autoFocus
+                    maxLength={140}
                   />
-                </View>
-                <View style={styles.productField}>
-                  <Text style={styles.formLabel}>Вес упаковки, кг</Text>
+                  <Text style={styles.formLabel}>Подкатегория *</Text>
+                  <View style={styles.categoryPicker}>
+                    {activeSubcategories.map((category) => {
+                      const active = (newProductCategory ?? activeSubcategories[0]) === category;
+                      return (
+                        <Pressable
+                          key={category}
+                          style={[styles.categoryChip, active && styles.categoryChipActive]}
+                          onPress={() => setNewProductCategory(category)}
+                        >
+                          <Text style={[styles.categoryChipText, active && styles.categoryChipTextActive]}>{categoryDisplayName(category, activeSubcategories)}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  <Text style={styles.formLabel}>Тип упаковки</Text>
                   <TextInput
-                    value={newProductPackWeightKg}
-                    onChangeText={(value) => {
-                      if (acceptsDecimalDraft(value, 6)) setNewProductPackWeightKg(value);
-                    }}
+                    value={newProductPackType}
+                    onChangeText={setNewProductPackType}
                     style={styles.modalInput}
-                    placeholder="2.88"
+                    placeholder="ПЭТ, стакан, коробка..."
                     placeholderTextColor="#7a8b7f"
-                    keyboardType="decimal-pad"
+                    maxLength={40}
                   />
-                </View>
-                <View style={styles.productField}>
-                  <Text style={styles.formLabel}>Срок годности, дней</Text>
-                  <TextInput
-                    value={newProductShelfLifeDays}
-                    onChangeText={(value) => setNewProductShelfLifeDays(sanitizeIntegerInput(value, 4))}
-                    style={styles.modalInput}
-                    placeholder="14"
-                    placeholderTextColor="#7a8b7f"
-                    keyboardType="number-pad"
-                  />
-                </View>
-                <View style={styles.productField}>
-                  <Text style={styles.formLabel}>Цена с НДС, руб</Text>
-                  <TextInput
-                    value={newProductUnitPriceRubVat}
-                    onChangeText={(value) => {
-                      if (acceptsDecimalDraft(value, 6, 2)) setNewProductUnitPriceRubVat(value);
-                    }}
-                    style={styles.modalInput}
-                    placeholder="68.61"
-                    placeholderTextColor="#7a8b7f"
-                    keyboardType="decimal-pad"
-                  />
-                </View>
-                <View style={styles.productField}>
-                  <Text style={styles.formLabel}>Минимальный остаток</Text>
-                  <TextInput
-                    value={newProductMinStockUnits}
-                    onChangeText={(value) => setNewProductMinStockUnits(sanitizeIntegerInput(value))}
-                    style={styles.modalInput}
-                    placeholder="0"
-                    placeholderTextColor="#7a8b7f"
-                    keyboardType="number-pad"
-                  />
-                </View>
-                <View style={styles.productField}>
-                  <Text style={styles.formLabel}>Максимальный остаток</Text>
-                  <TextInput
-                    value={newProductMaxStockUnits}
-                    onChangeText={(value) => setNewProductMaxStockUnits(sanitizeIntegerInput(value))}
-                    style={styles.modalInput}
-                    placeholder="15"
-                    placeholderTextColor="#7a8b7f"
-                    keyboardType="number-pad"
-                  />
-                </View>
-              </View>
+                  <View style={styles.productFieldsGrid}>
+                    <View style={styles.productField}>
+                      <Text style={styles.formLabel}>Штук в упаковке</Text>
+                      <TextInput
+                        value={newProductUnitsInPack}
+                        onChangeText={(value) => setNewProductUnitsInPack(sanitizeIntegerInput(value, 4))}
+                        style={styles.modalInput}
+                        placeholder="6"
+                        placeholderTextColor="#7a8b7f"
+                        keyboardType="number-pad"
+                      />
+                    </View>
+                    <View style={styles.productField}>
+                      <Text style={styles.formLabel}>Вес упаковки, кг</Text>
+                      <TextInput
+                        value={newProductPackWeightKg}
+                        onChangeText={(value) => {
+                          if (acceptsDecimalDraft(value, 6)) setNewProductPackWeightKg(value);
+                        }}
+                        style={styles.modalInput}
+                        placeholder="2.88"
+                        placeholderTextColor="#7a8b7f"
+                        keyboardType="decimal-pad"
+                      />
+                    </View>
+                    <View style={styles.productField}>
+                      <Text style={styles.formLabel}>Срок годности, дней</Text>
+                      <TextInput
+                        value={newProductShelfLifeDays}
+                        onChangeText={(value) => setNewProductShelfLifeDays(sanitizeIntegerInput(value, 4))}
+                        style={styles.modalInput}
+                        placeholder="14"
+                        placeholderTextColor="#7a8b7f"
+                        keyboardType="number-pad"
+                      />
+                    </View>
+                    <View style={styles.productField}>
+                      <Text style={styles.formLabel}>Цена с НДС, руб</Text>
+                      <TextInput
+                        value={newProductUnitPriceRubVat}
+                        onChangeText={(value) => {
+                          if (acceptsDecimalDraft(value, 6, 2)) setNewProductUnitPriceRubVat(value);
+                        }}
+                        style={styles.modalInput}
+                        placeholder="68.61"
+                        placeholderTextColor="#7a8b7f"
+                        keyboardType="decimal-pad"
+                      />
+                    </View>
+                    <View style={styles.productField}>
+                      <Text style={styles.formLabel}>Минимальный остаток</Text>
+                      <TextInput
+                        value={newProductMinStockUnits}
+                        onChangeText={(value) => setNewProductMinStockUnits(sanitizeIntegerInput(value))}
+                        style={styles.modalInput}
+                        placeholder="0"
+                        placeholderTextColor="#7a8b7f"
+                        keyboardType="number-pad"
+                      />
+                    </View>
+                    <View style={styles.productField}>
+                      <Text style={styles.formLabel}>Максимальный остаток</Text>
+                      <TextInput
+                        value={newProductMaxStockUnits}
+                        onChangeText={(value) => setNewProductMaxStockUnits(sanitizeIntegerInput(value))}
+                        style={styles.modalInput}
+                        placeholder="15"
+                        placeholderTextColor="#7a8b7f"
+                        keyboardType="number-pad"
+                      />
+                    </View>
+                  </View>
+                </>
+              )}
             </ScrollView>
             <View style={styles.modalActions}>
-              <Pressable style={styles.modalCancelButton} onPress={() => setIsAddProductModalOpen(false)}>
+              <Pressable style={styles.modalCancelButton} onPress={() => { if (!addingProduct) setProductDialog(null); }}>
                 <Text style={styles.modalCancelText}>Отмена</Text>
               </Pressable>
               <Pressable
                 style={[styles.modalSaveButton, addingProduct && styles.modalSaveButtonDisabled]}
-                onPress={addProduct}
+                onPress={saveProduct}
                 disabled={addingProduct}
               >
                 <Text style={styles.modalSaveText}>{addingProduct ? 'Сохранение...' : 'Сохранить'}</Text>

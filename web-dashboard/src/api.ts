@@ -1,3 +1,4 @@
+import type { ProductPlacement } from '../../shared/product-ordering';
 import {
   AudioQcPolicy,
   AudioQcPolicyWithHeartbeat,
@@ -304,6 +305,8 @@ const query = (params: Record<string, string | undefined>) => {
   return serialized ? `?${serialized}` : '';
 };
 
+type WithPlacement = { placement?: ProductPlacement };
+
 export const api = {
   login: async (username: string, password: string): Promise<Session> => {
     const result = await ruRequest<{ token: string; user: SessionUser }>('/api/auth/login', {
@@ -424,9 +427,9 @@ export const api = {
   stock: {
     table: async (token: string, params: { shopId?: string; businessCategory?: BusinessCategory; from?: string; to?: string; range?: 'week' | 'year'; kind?: 'stock' | 'inventory' | 'markdown'; historyPage?: string }) =>
       (await dxbRequest<{ table: StockTable }>(`/api/stock${query(params)}`, { token })).table,
-    createProduct: async (token: string, payload: ProductPayload) =>
+    createProduct: async (token: string, payload: ProductPayload & WithPlacement) =>
       (await dxbRequest<{ product: unknown }>('/api/stock/products', { method: 'POST', token, body: payload })).product,
-    updateProduct: async (token: string, productId: string, payload: Partial<ProductPayload>) =>
+    updateProduct: async (token: string, productId: string, payload: Partial<ProductPayload> & WithPlacement) =>
       (await dxbRequest<{ product: unknown }>(`/api/stock/products/${productId}`, { method: 'PATCH', token, body: payload })).product,
     updateInventoryPrice: async (token: string, productId: string, price: number | null, kind: 'inventory' | 'markdown' = 'inventory') => {
       const body = kind === 'markdown' ? { markdownPrice: price } : { inventoryPrice: price };

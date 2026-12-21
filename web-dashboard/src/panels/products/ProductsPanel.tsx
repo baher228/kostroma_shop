@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ProductListActions, OrderQuantumInput } from './ProductListActions';
 import { api } from '../../api';
 import { Feedback, Modal, NumberInput, PageHeader, RefreshButton } from '../../components/ui';
 import {
@@ -267,13 +268,6 @@ const formatInventoryTime = (iso: string | undefined): string => {
 const priceToDraft = (price: number | null | undefined) =>
   price === null || price === undefined ? '' : String(price).replace('.', ',');
 
-const OrderQuantumInput = ({ value, onChange }: { value: string; onChange: (value: string) => void }) => (
-  <label className="product-edit-field">
-    <span>Квант (кг или шт. на единицу заказа)</span>
-    <input inputMode="decimal" value={value} onChange={(event) => onChange(event.target.value)} />
-  </label>
-);
-
 const InventoryPriceInput = ({ value, label, onCommit }: { value: number | null | undefined; label: string; onCommit: (raw: string) => void }) => {
   const [draft, setDraft] = useState(priceToDraft(value));
   useEffect(() => setDraft(priceToDraft(value)), [value]);
@@ -320,7 +314,6 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
   const [loadedKey, setLoadedKey] = useState('');
   const [orderValues, setOrderValues] = useState<Record<string, string>>({});
   const [markdownValues, setMarkdownValues] = useState<Record<string, string>>({});
-  const [form, setForm] = useState<ProductForm>(productToForm);
   const [subcategories, setSubcategories] = useState<Record<BusinessCategory, string[]>>({
     Хлеб: [],
     Молоко: [...PRODUCT_CATEGORIES],
@@ -329,8 +322,6 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
     Мороженое: [],
     Курица: [],
   });
-  const [newSubcategoryName, setNewSubcategoryName] = useState('');
-  const [isAddProductOpen, setIsAddProductOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [editForm, setEditForm] = useState<ProductForm>(productToForm);
   const [productSaveError, setProductSaveError] = useState('');
@@ -656,24 +647,6 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
     }
   };
 
-  const createProduct = async (event: React.FormEvent) => {
-    event.preventDefault();
-    setProductSaveError('');
-    try {
-      const payload = productFormPayload({
-        ...form,
-        businessCategory: activeBusinessCategory,
-        category: form.category || activeSubcategories[0] || DEFAULT_PRODUCT_CATEGORY,
-      });
-      await api.stock.createProduct(session.token, payload);
-      setForm({ ...productToForm(), businessCategory: activeBusinessCategory, category: activeSubcategories[0] || DEFAULT_PRODUCT_CATEGORY });
-      setIsAddProductOpen(false);
-      await load(selectedShopId, windowStart, true);
-    } catch (err) {
-      setProductSaveError(messageOf(err));
-    }
-  };
-
   const openEditProduct = (product: Product) => {
     setProductSaveError('');
     setEditingProduct(product);
@@ -841,34 +814,6 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
-  };
-
-  const addSubcategory = async () => {
-    const name = newSubcategoryName.trim();
-    if (!name) {
-      return;
-    }
-    try {
-      const next = await api.stock.createSubcategory(session.token, { businessCategory: activeBusinessCategory, name });
-      setSubcategories(next);
-      setNewSubcategoryName('');
-      if (!form.category) {
-        setForm((current) => ({ ...current, category: name }));
-      }
-    } catch (err) {
-      setError(messageOf(err));
-    }
-  };
-
-  const removeSubcategory = async (name: string) => {
-    try {
-      await api.stock.deleteSubcategory(session.token, { businessCategory: activeBusinessCategory, name });
-      const next = await api.stock.listSubcategories(session.token);
-      setSubcategories(next);
-      setForm((current) => current.category === name ? { ...current, category: next[activeBusinessCategory]?.[0] ?? DEFAULT_PRODUCT_CATEGORY } : current);
-    } catch (err) {
-      setError(messageOf(err));
-    }
   };
 
   const renderDashboardTable = (rows: Product[]) => (
@@ -1228,7 +1173,6 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
               onClick={() => {
                 setHistoryPage(0);
                 setActiveBusinessCategory(category);
-                setForm({ ...productToForm(), businessCategory: category, category: subcategories[category]?.[0] ?? DEFAULT_PRODUCT_CATEGORY });
               }}
             >
               {categoryDisplayName(category)}
@@ -1265,10 +1209,14 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
               <button className="secondary" onClick={() => shiftWeek(1)} disabled={loadingMore}>Прогрузить дальше</button>
             </>
           )}
-          <button onClick={() => {
-            setProductSaveError('');
-            setIsAddProductOpen(true);
-          }}>Добавить товар</button>
+          <ProductListActions
+            key={activeBusinessCategory}
+            session={session}
+            category={activeBusinessCategory}
+            rows={table?.rows}
+            disabled={loading || loadingMore}
+            onSaved={() => load(selectedShopId, windowStart, true)}
+          />
           <button className="secondary" disabled={loading || loadingMore || !table} onClick={exportDashboard}>Экспорт в Excel</button>
         </div>
       </div>
@@ -1288,43 +1236,6 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
             ? renderInventoryTable()
             : stockGrid}
       </div>
-
-      {isAddProductOpen && (
-        <Modal title="Добавить товар" onClose={() => setIsAddProductOpen(false)}>
-          <form className="modal-form product-modal-form" onSubmit={createProduct}>
-            <Feedback error={productSaveError} />
-            <input placeholder="Название товара" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
-            <select value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value as ProductCategory })}>
-              {activeSubcategories.map((category) => <option key={category} value={category}>{categoryDisplayName(category, activeSubcategories)}</option>)}
-            </select>
-            <div className="manager-button-row">
-              <input placeholder="Новая подкатегория" value={newSubcategoryName} onChange={(event) => setNewSubcategoryName(event.target.value)} />
-              <button type="button" className="secondary" onClick={() => void addSubcategory()}>Добавить подкатегорию</button>
-            </div>
-            <div className="manager-button-row">
-              {activeSubcategories.map((category) => (
-                <button key={category} type="button" className="secondary" onClick={() => void removeSubcategory(category)}>
-                  Удалить {categoryDisplayName(category, activeSubcategories)}
-                </button>
-              ))}
-            </div>
-            <input placeholder="Тип упаковки" value={form.packType} onChange={(event) => setForm({ ...form, packType: event.target.value })} />
-            <NumberInput label="Штук в упаковке" value={form.unitsInPack} onChange={(value) => setForm({ ...form, unitsInPack: intOrZero(value) })} />
-            <input aria-label="Вес упаковки, кг" placeholder="Вес упаковки, кг" inputMode="decimal" value={form.packWeightKg} onChange={(event) => setForm({ ...form, packWeightKg: event.target.value })} />
-            {activeBusinessCategory === 'Деликатесы' && (
-              <OrderQuantumInput value={form.orderQuantum} onChange={(orderQuantum) => setForm({ ...form, orderQuantum })} />
-            )}
-            <NumberInput label="Срок годности, дней" value={form.shelfLifeDays} onChange={(value) => setForm({ ...form, shelfLifeDays: intOrZero(value) })} />
-            <input aria-label="Цена с НДС, руб" placeholder="Цена с НДС, руб" inputMode="decimal" value={form.unitPriceRubVat} onChange={(event) => setForm({ ...form, unitPriceRubVat: event.target.value })} />
-            <NumberInput label="Минимальный остаток" value={form.minStockUnits} onChange={(value) => setForm({ ...form, minStockUnits: intOrZero(value) })} />
-            <NumberInput label="Максимальный остаток" value={form.maxStockUnits} onChange={(value) => setForm({ ...form, maxStockUnits: intOrZero(value) })} />
-            <div className="modal-actions">
-              <button type="button" className="secondary" onClick={() => setIsAddProductOpen(false)}>Отмена</button>
-              <button type="submit">Сохранить</button>
-            </div>
-          </form>
-        </Modal>
-      )}
 
       {editingProduct && (
         <Modal title="Изменить товар" onClose={() => setEditingProduct(null)}>

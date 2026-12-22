@@ -5,6 +5,7 @@ import type { BusinessCategory, Shop } from '../domain/types';
 
 export type OrderSheetRow = {
   manualPosition?: number | null;
+  lineAfter?: boolean | null;
   isActive?: boolean;
   productId: string;
   productName: string;
@@ -41,6 +42,7 @@ export type OrderSheetValueEntry = {
 
 type ProductRow = {
   manual_position: number | null;
+  line_after: boolean | null;
   is_active: boolean;
   id: string;
   name: string;
@@ -62,7 +64,7 @@ export const getOrderSheet = async (date: string, businessCategory: BusinessCate
       `SELECT id, name, machine_number FROM shops ORDER BY machine_number ASC, created_at ASC, name ASC;`,
     ),
     opsDb.query<ProductRow>(
-      `SELECT id, name, manual_position, is_active, business_category, category, pack_type, units_in_pack, pack_weight_kg, shelf_life_days, unit_price_rub_vat
+      `SELECT id, name, manual_position, line_after, is_active, business_category, category, pack_type, units_in_pack, pack_weight_kg, shelf_life_days, unit_price_rub_vat
        FROM stock_products
        WHERE business_category = $1
          AND (
@@ -110,6 +112,7 @@ export const getOrderSheet = async (date: string, businessCategory: BusinessCate
     return {
       productId: product.id,
       manualPosition: product.manual_position,
+      lineAfter: product.line_after,
       isActive: product.is_active,
       productName: product.name,
       category: product.category ?? 'Йогурты',

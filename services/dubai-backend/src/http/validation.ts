@@ -257,6 +257,7 @@ export const updateProductSchema = z
     packWeightKg: z.number().positive().max(99999).optional(),
     orderQuantum: orderQuantumSchema,
     placement: placementSchema,
+    lineAfter: z.boolean().optional(),
     shelfLifeDays: z.number().int().positive().max(9999).optional(),
     unitPriceRubVat: z.number().min(0).max(999999).optional(),
     minStockUnits: z.number().int().min(0).max(999999).optional(),

@@ -1,3 +1,4 @@
+import { hasLineAfter } from '../../../../shared/product-display';
 import { useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../../api';
@@ -8,7 +9,11 @@ import { placementOptions } from '../../../../shared/product-ordering';
 import { intOrZero, messageOf } from '../../shared/format';
 import type { BusinessCategory, OrderSheetRow, Product, ProductCategory, Session } from '../../types';
 
+type Action = 'add' | 'move' | 'line';
+const titles = { add: 'Добавить товар', move: 'Переместить товар', line: 'Жирная линия' };
+
 type Props = {
+  linesOnly?: boolean;
   session: Session;
   category: BusinessCategory;
   rows?: Product[] | OrderSheetRow[];
@@ -23,8 +28,8 @@ export const OrderQuantumInput = ({ value, onChange }: { value: string; onChange
   </label>
 );
 
-export function ProductListActions({ session, category: activeBusinessCategory, rows, disabled, onSaved }: Props) {
-  const [action, setAction] = useState<'add' | 'move' | null>(null);
+export function ProductListActions({ linesOnly, session, category: activeBusinessCategory, rows, disabled, onSaved }: Props) {
+  const [action, setAction] = useState<Action | null>(null);
   const [productId, setProductId] = useState('');
   const [beforeId, setBeforeId] = useState('');
   const [form, setForm] = useState(productToForm);
@@ -35,14 +40,16 @@ export function ProductListActions({ session, category: activeBusinessCategory, 
   const [error, setError] = useState('');
   const unavailable = disabled || !rows || rows.some(row => row.businessCategory !== activeBusinessCategory);
   const products = action ? placementOptions(rows ?? []) : [];
+  const selectedIndex = products.findIndex(item => item.productId === productId);
+  const hasLine = hasLineAfter(products, selectedIndex);
   const targets = products.filter(item => item.productId !== productId);
 
-  const open = async (next: 'add' | 'move') => {
+  const open = async (next: Action) => {
     setProductId('');
     setBeforeId('');
     setError('');
     setAction(next);
-    if (next === 'move') return;
+    if (next !== 'add') return;
     setNewSubcategoryName('');
     setCategories([]);
     setLoadingCategories(true);
@@ -65,7 +72,10 @@ export function ProductListActions({ session, category: activeBusinessCategory, 
     setSaving(true);
     setError('');
     try {
-      if (action === 'move') {
+      if (action === 'line') {
+        if (selectedIndex < 0) return;
+        await api.stock.updateProduct(session.token, productId, { lineAfter: !hasLine });
+      } else if (action === 'move') {
         await api.stock.updateProduct(session.token, productId, { placement });
       } else {
         await api.stock.createProduct(session.token, { ...productFormPayload(form), placement });
@@ -107,15 +117,21 @@ export function ProductListActions({ session, category: activeBusinessCategory, 
 
   return (
     <>
-      <button disabled={unavailable || loadingCategories} onClick={() => void open('add')}>Добавить товар</button>
-      <button className="secondary" disabled={unavailable || (rows?.filter(row => row.isActive !== false).length ?? 0) < 2}
-        onClick={() => void open('move')}>Переместить товар</button>
+      {!linesOnly && (
+        <>
+          <button disabled={unavailable || loadingCategories} onClick={() => void open('add')}>Добавить товар</button>
+          <button className="secondary" disabled={unavailable || (rows?.filter(row => row.isActive !== false).length ?? 0) < 2}
+            onClick={() => void open('move')}>Переместить товар</button>
+        </>
+      )}
+      <button className="secondary" disabled={unavailable || !rows?.some(row => row.isActive !== false)}
+        onClick={() => void open('line')}>Жирная линия</button>
       {action && createPortal(
-        <Modal title={action === 'move' ? 'Переместить товар' : 'Добавить товар'} onClose={() => { if (!saving) setAction(null); }}>
+        <Modal title={titles[action]} onClose={() => { if (!saving) setAction(null); }}>
           <form className="modal-form product-modal-form product-list-form" onSubmit={save}>
             <Feedback error={error} />
-            <p className="modal-meta">Порядок в категории «{categoryDisplayName(activeBusinessCategory)}» общий для всех магазинов и разделов.</p>
-            {action === 'move' && (
+            <p className="modal-meta">Порядок и линии в категории «{categoryDisplayName(activeBusinessCategory)}» общие для всех магазинов и разделов.</p>
+            {action !== 'add' && (
               <label className="product-edit-field">
                 <span>Товар</span>
                 <select required value={productId} onChange={event => {
@@ -123,21 +139,23 @@ export function ProductListActions({ session, category: activeBusinessCategory, 
                   setBeforeId('');
                 }}>
                   <option value="">Выберите товар</option>
-                  {products.map((item, index) => <option key={item.productId} value={item.productId}>{index + 1}. {item.name}</option>)}
+                  {products.map((item, index) => <option key={item.productId} value={item.productId}>{index + 1}. {item.name}{action === 'line' && hasLineAfter(products, index) ? ' — есть линия' : ''}</option>)}
                 </select>
               </label>
             )}
-            <label className="product-edit-field">
-              <span>Место в списке</span>
-              <select disabled={action === 'move' && !productId} value={beforeId} onChange={event => setBeforeId(event.target.value)}>
-                {targets.map((item, index) => (
-                  <option key={item.productId} value={item.productId}>
-                    {index === 0 ? 'В начало' : String(index + 1) + '.'} Перед «{item.name}»
-                  </option>
-                ))}
-                <option value="">В конец списка</option>
-              </select>
-            </label>
+            {action !== 'line' && (
+              <label className="product-edit-field">
+                <span>Место в списке</span>
+                <select disabled={action === 'move' && !productId} value={beforeId} onChange={event => setBeforeId(event.target.value)}>
+                  {targets.map((item, index) => (
+                    <option key={item.productId} value={item.productId}>
+                      {index === 0 ? 'В начало' : String(index + 1) + '.'} Перед «{item.name}»
+                    </option>
+                  ))}
+                  <option value="">В конец списка</option>
+                </select>
+              </label>
+            )}
             {loadingCategories && <p role="status">Загружаем подкатегории…</p>}
             {action === 'add' && !loadingCategories && (
               <>
@@ -170,8 +188,8 @@ export function ProductListActions({ session, category: activeBusinessCategory, 
             )}
             <div className="modal-actions">
               <button type="button" className="secondary" disabled={saving} onClick={() => setAction(null)}>Отмена</button>
-              <button type="submit" disabled={saving || unavailable || (action === 'move' ? !productId : !activeSubcategories.includes(form.category))}>
-                {action === 'move' ? 'Переместить' : 'Сохранить'}
+              <button type="submit" disabled={saving || unavailable || (action !== 'add' ? selectedIndex < 0 : !activeSubcategories.includes(form.category))}>
+                {action === 'line' ? (hasLine ? 'Убрать линию' : 'Поставить линию') : titles[action]}
               </button>
             </div>
           </form>

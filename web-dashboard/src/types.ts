@@ -270,6 +270,7 @@ export type ProductCategory = string;
 
 export type Product = {
   manualPosition?: number | null;
+  lineAfter?: boolean | null;
   isActive?: boolean;
   productId: string;
   name: string;
@@ -391,6 +392,7 @@ export type SellerOrder = {
 
 export type OrderSheetRow = {
   manualPosition?: number | null;
+  lineAfter?: boolean | null;
   isActive?: boolean;
   productId: string;
   productName: string;

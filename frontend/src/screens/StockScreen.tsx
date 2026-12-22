@@ -67,7 +67,7 @@ import {
   orderUnitsFromPacks,
 } from '../../../shared/dashboard-calculations';
 import { acceptsDecimalDraft, decimalDraft, normalizeQuantity, parseDecimal } from '../../../shared/decimal-input';
-import { isBreadSectionBreakProduct, managerProductName } from '../../../shared/product-display';
+import { hasLineAfter, withProductLines, managerProductName } from '../../../shared/product-display';
 import { mgOrderAmount } from '../../../shared/mg-order-amount';
 import { isTabletEntryOpenForDate, isTabletEntryOpenToday } from '../../../shared/entry-window';
 import { useMinuteClock } from '../hooks/useMinuteClock';
@@ -346,9 +346,6 @@ const createCategoryMap = (): Record<ProductCategory, StockTableRow[]> =>
     {} as Record<ProductCategory, StockTableRow[]>,
   );
 
-const startsNewSubcategory = <T extends { category: string }>(rows: T[], index: number): boolean =>
-  index > 0 && rows[index - 1]?.category !== rows[index]?.category;
-
 const optionalNumber = (value: unknown): number | null => {
   if (value === null || value === undefined || value === '') {
     return null;
@@ -390,7 +387,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
   const [isShopPickerOpen, setIsShopPickerOpen] = useState(false);
 
   const [productDialog, setProductDialog] = useState<{
-    action: 'add' | 'move';
+    action: 'add' | 'move' | 'line';
     category: BusinessCategory;
     products: ReturnType<typeof placementOptions>;
     subcategories: ProductCategory[];
@@ -398,6 +395,8 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
   } | null>(null);
   const [movingId, setMovingId] = useState('');
   const [beforeId, setBeforeId] = useState('');
+  const selectedIndex = productDialog?.products.findIndex(item => item.productId === movingId) ?? -1;
+  const hasLine = hasLineAfter(productDialog?.products ?? [], selectedIndex);
   const destinations = productDialog?.products.filter(item => item.productId !== movingId) ?? [];
   const [newProductName, setNewProductName] = useState('');
   const [newProductCategory, setNewProductCategory] = useState<ProductCategory | null>(null);
@@ -540,12 +539,12 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
     if (activeTab !== 'stock') setQuery('');
   }, [activeTab]);
 
-  const visibleRows = useMemo(() => {
+  const orderedRows = useMemo(() => {
     if (!table) {
       return [];
     }
     const normalizedQuery = normalizeText(query);
-    let nextRows = table.rows;
+    let nextRows = withProductLines(sortStockTableRowsLikeImage(table.rows));
 
     if (normalizedQuery) {
       nextRows = nextRows.filter(
@@ -563,11 +562,6 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
   const usesMilkTones = (['Хлеб', 'Деликатесы', 'Сыр', 'Мороженое', 'Курица'] as BusinessCategory[]).includes(activeBusinessCategory);
   const usesEveningStockHeaders = activeBusinessCategory === 'Хлеб' || activeBusinessCategory === 'Деликатесы' || activeBusinessCategory === 'Сыр';
   const showsMgOrderAmount = activeBusinessCategory === 'Деликатесы';
-
-  const orderedRows = useMemo(
-    () => sortStockTableRowsLikeImage(visibleRows),
-    [visibleRows],
-  );
 
   const dashboardWeeks = useMemo(() => {
     if (!table) {
@@ -998,7 +992,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
     subcategories?: ProductCategory[],
   ) => {
     if (!canManage || rows.some(row => row.businessCategory !== category)) return null;
-    const open = (action: 'add' | 'move') => {
+    const open = (action: 'add' | 'move' | 'line') => {
       const products = placementOptions(rows);
       const categories = subcategories?.length ? subcategories : [...new Set(products.map(item => item.category))];
       resetProductForm();
@@ -1011,6 +1005,11 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
         <Pressable style={styles.primaryButton} onPress={() => open('add')}>
           <Text style={styles.primaryButtonText}>Добавить товар</Text>
         </Pressable>
+        {rows.some(row => row.isActive !== false) && (
+          <Pressable style={styles.secondaryButton} onPress={() => open('line')}>
+            <Text style={styles.secondaryButtonText}>Жирная линия</Text>
+          </Pressable>
+        )}
         {rows.filter(row => row.isActive !== false).length > 1 && (
           <Pressable style={styles.secondaryButton} onPress={() => open('move')}>
             <Text style={styles.secondaryButtonText}>Переместить товар</Text>
@@ -1025,7 +1024,10 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
     const placement = { orderedIds: productDialog.products.map(item => item.productId), beforeId: beforeId || null };
     try {
       setAddingProduct(true);
-      if (productDialog.action === 'move') {
+      if (productDialog.action === 'line') {
+        if (selectedIndex < 0) throw new Error('Выберите товар.');
+        await stockApi.setProductLine(session.token, movingId, !hasLine);
+      } else if (productDialog.action === 'move') {
         if (!movingId) throw new Error('Выберите товар.');
         await stockApi.moveProduct(session.token, movingId, placement);
       } else {
@@ -1091,7 +1093,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
             <Text style={styles.emptyRowText}>Нет товаров в этой таблице</Text>
           </View>
         ) : (
-          rows.map((row, index) => {
+          rows.map((row) => {
             const quantity = row.values[inventoryDate] ?? '';
             const sum = inventorySumFor(row.inventoryPrice, quantity);
             const pending = pendingKeys[`${row.productId}:${inventoryDate}`];
@@ -1100,8 +1102,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                 key={row.productId}
                 style={[
                   styles.row,
-                  startsNewSubcategory(rows, index) && styles.subcategoryStartRow,
-                  isBreadSectionBreakProduct(row) && styles.breadSectionEndRow,
+                  row.lineAfter && styles.productLineAfter,
                 ]}
               >
                 <View style={[styles.cell, styles.nameCell, styles.workerCell, styles.inventoryNameColumn]}>
@@ -1185,13 +1186,12 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
               <Text style={[styles.headerText, styles.workerHeaderText]}>Товар</Text>
             </View>
           </View>
-          {rows.map((row, index) => (
+          {rows.map(row => (
             <View
               key={row.productId}
               style={[
                 styles.row,
-                startsNewSubcategory(rows, index) && styles.subcategoryStartRow,
-                isBreadSectionBreakProduct(row) && styles.breadSectionEndRow,
+                row.lineAfter && styles.productLineAfter,
               ]}
             >
               <View style={[styles.cell, styles.nameColumn, styles.nameCell, styles.workerNameColumn, styles.workerCell]}>
@@ -1235,13 +1235,12 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
               <Text style={styles.emptyRowText}>Нет товаров в этой таблице</Text>
             </View>
           ) : (
-            rows.map((row, index) => (
+            rows.map(row => (
               <View
                 key={row.productId}
                 style={[
                   styles.row,
-                  startsNewSubcategory(rows, index) && styles.subcategoryStartRow,
-                  isBreadSectionBreakProduct(row) && styles.breadSectionEndRow,
+                  row.lineAfter && styles.productLineAfter,
                 ]}
               >
                 {table?.dates.map((date) => {
@@ -1315,14 +1314,13 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
               <Text style={styles.headerText}>Товар</Text>
             </View>
           </View>
-          {rows.map((row, index) => (
+          {rows.map(row => (
             <View
               key={row.productId}
               style={[
                 styles.row,
                 styles.dashboardDataRow,
-                startsNewSubcategory(rows, index) && styles.subcategoryStartRow,
-                isBreadSectionBreakProduct(row) && styles.breadSectionEndRow,
+                row.lineAfter && styles.productLineAfter,
               ]}
             >
               <View style={[styles.cell, styles.nameColumn, styles.nameCell, styles.dashboardNameCell]}>
@@ -1357,14 +1355,13 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                 <Text style={styles.emptyRowText}>Нет товаров в этой таблице</Text>
               </View>
             ) : (
-              rows.map((row, index) => (
+              rows.map(row => (
                 <View
                   key={row.productId}
                   style={[
                     styles.row,
                     styles.dashboardDataRow,
-                    startsNewSubcategory(rows, index) && styles.subcategoryStartRow,
-                    isBreadSectionBreakProduct(row) && styles.breadSectionEndRow,
+                    row.lineAfter && styles.productLineAfter,
                   ]}
                 >
                   {table?.dates.map((date) => {
@@ -1472,7 +1469,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
               <Text style={styles.headerText}>Товар</Text>
             </View>
           </View>
-          {rows.map((row, index) => {
+          {rows.map((row) => {
             const reference = productReferenceLabel(row);
             return (
               <View
@@ -1480,8 +1477,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                 style={[
                   styles.row,
                   styles.dashboardDataRow,
-                  startsNewSubcategory(rows, index) && styles.subcategoryStartRow,
-                  isBreadSectionBreakProduct(row) && styles.breadSectionEndRow,
+                  row.lineAfter && styles.productLineAfter,
                 ]}
               >
                 <View style={[styles.cell, styles.nameColumn, styles.nameCell, styles.dashboardNameCell]}>
@@ -1524,7 +1520,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                 <Text style={styles.emptyRowText}>Нет товаров в этой таблице</Text>
               </View>
             ) : (
-              rows.map((row, index) => {
+              rows.map((row) => {
               const values = dashboardRowValues(row);
               return (
                 <View
@@ -1532,8 +1528,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                   style={[
                     styles.row,
                     styles.dashboardDataRow,
-                    startsNewSubcategory(rows, index) && styles.subcategoryStartRow,
-                    isBreadSectionBreakProduct(row) && styles.breadSectionEndRow,
+                    row.lineAfter && styles.productLineAfter,
                   ]}
                 >
                   {DASHBOARD_COLUMNS.map((column) => {
@@ -1854,16 +1849,16 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
       >
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>{productDialog?.action === 'move' ? 'Переместить товар' : 'Новый товар'}</Text>
+            <Text style={styles.modalTitle}>{productDialog?.action === 'line' ? 'Жирная линия' : productDialog?.action === 'move' ? 'Переместить товар' : 'Новый товар'}</Text>
             <ScrollView style={styles.modalBody} contentContainerStyle={styles.modalBodyContent} keyboardShouldPersistTaps="handled">
-              <Text>Порядок в категории общий для всех магазинов и разделов.</Text>
-              {productDialog?.action === 'move' && (
+              <Text>Порядок и линии в категории общие для всех магазинов и разделов.</Text>
+              {productDialog && productDialog.action !== 'add' && (
                 <ProductPicker options={productDialog.products} value={movingId} onSelect={id => {
                   setMovingId(id);
                   setBeforeId('');
                 }} />
               )}
-              {(productDialog?.action === 'add' || movingId !== '') && (
+              {(productDialog?.action === 'add' || (productDialog?.action === 'move' && movingId !== '')) && (
                 <ProductPicker destination options={destinations} value={beforeId} onSelect={setBeforeId} />
               )}
               {productDialog?.action === 'add' && (
@@ -1984,9 +1979,11 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
               <Pressable
                 style={[styles.modalSaveButton, addingProduct && styles.modalSaveButtonDisabled]}
                 onPress={saveProduct}
-                disabled={addingProduct}
+                disabled={addingProduct || (productDialog?.action === 'line' && selectedIndex < 0)}
               >
-                <Text style={styles.modalSaveText}>{addingProduct ? 'Сохранение...' : 'Сохранить'}</Text>
+                <Text style={styles.modalSaveText}>{addingProduct ? 'Сохранение...' : productDialog?.action === 'line'
+                  ? (hasLine ? 'Убрать линию' : 'Поставить линию')
+                  : 'Сохранить'}</Text>
               </Pressable>
             </View>
           </View>
@@ -2458,11 +2455,7 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
   },
-  subcategoryStartRow: {
-    borderTopWidth: 4,
-    borderTopColor: '#526557',
-  },
-  breadSectionEndRow: {
+  productLineAfter: {
     borderBottomWidth: 4,
     borderBottomColor: '#526557',
   },

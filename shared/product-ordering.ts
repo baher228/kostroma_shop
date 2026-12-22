@@ -180,6 +180,7 @@ type CatalogRow = {
   category: string;
   manualPosition?: number | null;
   isActive?: boolean;
+  lineAfter?: boolean | null;
 } & ({ name: string } | { productName: string });
 
 export const placementOptions = (rows: CatalogRow[]) =>
@@ -188,4 +189,5 @@ export const placementOptions = (rows: CatalogRow[]) =>
     name: 'productName' in row ? row.productName : row.name,
     category: row.category,
     manualPosition: row.manualPosition,
+    lineAfter: row.lineAfter,
   })));

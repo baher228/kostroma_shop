@@ -429,7 +429,7 @@ export const api = {
       (await dxbRequest<{ table: StockTable }>(`/api/stock${query(params)}`, { token })).table,
     createProduct: async (token: string, payload: ProductPayload & WithPlacement) =>
       (await dxbRequest<{ product: unknown }>('/api/stock/products', { method: 'POST', token, body: payload })).product,
-    updateProduct: async (token: string, productId: string, payload: Partial<ProductPayload> & WithPlacement) =>
+    updateProduct: async (token: string, productId: string, payload: Partial<ProductPayload> & WithPlacement & { lineAfter?: boolean }) =>
       (await dxbRequest<{ product: unknown }>(`/api/stock/products/${productId}`, { method: 'PATCH', token, body: payload })).product,
     updateInventoryPrice: async (token: string, productId: string, price: number | null, kind: 'inventory' | 'markdown' = 'inventory') => {
       const body = kind === 'markdown' ? { markdownPrice: price } : { inventoryPrice: price };

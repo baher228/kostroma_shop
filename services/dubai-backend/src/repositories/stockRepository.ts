@@ -10,6 +10,7 @@ type ShopDbRow = {
 
 type ProductDbRow = {
   manual_position: number | null;
+  line_after: boolean | null;
   is_active: boolean;
   id: string;
   name: string;
@@ -481,7 +482,7 @@ export const updateProductMeta = async (
 
 export const updateProduct = async (
   productId: string,
-  patch: Partial<CreateProductInput>,
+  patch: Partial<CreateProductInput> & { lineAfter?: boolean },
 ): Promise<StockProduct | null> => {
   const updates: string[] = [];
   const params: unknown[] = [];
@@ -492,6 +493,9 @@ export const updateProduct = async (
     params.push(value);
   };
 
+  if (patch.lineAfter !== undefined) {
+    addUpdate('line_after', patch.lineAfter);
+  }
   if (Object.prototype.hasOwnProperty.call(patch, 'name')) {
     addUpdate('name', patch.name?.trim());
   }
@@ -670,7 +674,7 @@ export const getStockTable = async (
     opsDb.query<ProductDbRow>(
       `
         SELECT id, name, business_category, category, pack_type, units_in_pack, pack_weight_kg, order_quantum, shelf_life_days, unit_price_rub_vat
-               , min_stock_units, max_stock_units, inventory_price_rub, markdown_price_rub, manual_position, is_active
+               , min_stock_units, max_stock_units, inventory_price_rub, markdown_price_rub, manual_position, line_after, is_active
         FROM stock_products
         WHERE business_category = $1
           AND (
@@ -818,6 +822,7 @@ export const getStockTable = async (
     return {
       productId: product.id,
       manualPosition: product.manual_position,
+      lineAfter: product.line_after,
       isActive: product.is_active,
       name: product.name,
       businessCategory: product.business_category && BUSINESS_CATEGORIES.includes(product.business_category) ? product.business_category : businessCategory,

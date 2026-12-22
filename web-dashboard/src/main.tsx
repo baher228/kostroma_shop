@@ -17,7 +17,7 @@ import { UsersPanel } from './panels/users/UsersPanel';
 import './styles.css';
 import { Session } from './types';
 
-type Section = 'attendance' | 'audioQc' | 'users' | 'tasks' | 'regulations' | 'shops' | 'products' | 'inventory' | 'markdown' | 'orders' | 'autoOrders' | 'deliveries' | 'promotions' | 'app';
+type Section = 'attendance' | 'audioQc' | 'users' | 'tasks' | 'regulations' | 'shops' | 'products' | 'sales' | 'inventory' | 'markdown' | 'orders' | 'autoOrders' | 'deliveries' | 'promotions' | 'app';
 
 const STORAGE_KEY = 'analitika_dashboard_session_v1';
 
@@ -80,6 +80,7 @@ const Dashboard = ({ session, onLogout }: { session: Session; onLogout: () => vo
     { key: 'regulations', label: 'Регламент' },
     { key: 'shops', label: 'Магазины' },
     { key: 'products', label: 'Остатки' },
+    { key: 'sales', label: 'Продажи' },
     { key: 'inventory', label: 'Инвентаризация' },
     { key: 'markdown', label: 'Уценка' },
     { key: 'orders', label: 'Заказ' },
@@ -110,7 +111,7 @@ const Dashboard = ({ session, onLogout }: { session: Session; onLogout: () => vo
         </div>
       </header>
 
-      <main className={section === 'products' || section === 'inventory' || section === 'markdown' ? 'content stock-content' : 'content'}>
+      <main className={section === 'products' || section === 'sales' || section === 'inventory' || section === 'markdown' ? 'content stock-content' : 'content'}>
         {section === 'attendance' && <AttendancePanel session={session} />}
         {section === 'audioQc' && <AudioQcPanel session={session} />}
         {section === 'users' && <UsersPanel session={session} />}
@@ -118,6 +119,7 @@ const Dashboard = ({ session, onLogout }: { session: Session; onLogout: () => vo
         {section === 'regulations' && <RegulationsPanel session={session} />}
         {section === 'shops' && <ShopsPanel session={session} />}
         {section === 'products' && <ProductsPanel session={session} />}
+        {section === 'sales' && <ProductsPanel session={session} mode="sales" />}
         {section === 'inventory' && <ProductsPanel session={session} mode="inventory" />}
         {section === 'markdown' && <ProductsPanel session={session} mode="markdown" />}
         {section === 'autoOrders' && <AutoOrdersPanel session={session} />}

@@ -1,4 +1,5 @@
 import { placementOptions } from '../../../shared/product-ordering';
+import { InventoryQuantityInput } from '../components/InventoryQuantityInput';
 import { ProductPicker } from '../components/ProductPicker';
 ﻿import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
@@ -1999,38 +2000,53 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
         onRequestClose={() => setEditingCell(null)}
       >
         <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
+          <ScrollView
+            style={[styles.modalCard, styles.quantityCard]}
+            contentContainerStyle={styles.quantityContent}
+            keyboardShouldPersistTaps="handled"
+          >
             <Text style={styles.modalTitle}>{isInventory ? 'Количество' : 'Изменить остаток'}</Text>
             <Text style={styles.modalMeta}>
               {editingCell?.productName} · {editingCell ? `${formatWeekday(editingCell.date)}, ${formatDate(editingCell.date)}` : ''}
             </Text>
-            <View style={styles.quantityInputRow}>
-              <TextInput
+            {isInventory ? (
+              <InventoryQuantityInput
+                key={editingCell?.productId}
                 value={editingValue}
-                onChangeText={(value) => {
-                  if (acceptsDecimalDraft(value, String(maxCellValue).length)) setEditingValue(decimalDraft(value));
-                }}
-                style={[styles.modalInput, styles.quantityInput]}
-                placeholder={`0-${maxCellValue}`}
-                placeholderTextColor="#7a8b7f"
-                keyboardType="decimal-pad"
-                autoFocus
-                returnKeyType="next"
-                blurOnSubmit={false}
-                onSubmitEditing={() => {
-                  if (!savingEdit) void saveCell(true);
-                }}
-              />
-              <Pressable
-                style={[styles.modalInput, styles.decimalSeparatorButton]}
-                accessibilityRole="button"
-                accessibilityLabel="Ввести запятую"
-                onPress={() => setEditingValue((value) => /[.,]/.test(value) ? decimalDraft(value) : `${value || '0'},`)}
+                maximum={maxCellValue}
                 disabled={savingEdit}
-              >
-                <Text style={styles.decimalSeparatorText}>,</Text>
-              </Pressable>
-            </View>
+                onChange={setEditingValue}
+                onNext={() => { if (!savingEdit) void saveCell(true); }}
+              />
+            ) : (
+              <View style={styles.quantityInputRow}>
+                <TextInput
+                  value={editingValue}
+                  onChangeText={(value) => {
+                    if (acceptsDecimalDraft(value, String(maxCellValue).length)) setEditingValue(decimalDraft(value));
+                  }}
+                  style={[styles.modalInput, styles.quantityInput]}
+                  placeholder={`0-${maxCellValue}`}
+                  placeholderTextColor="#7a8b7f"
+                  keyboardType="decimal-pad"
+                  autoFocus
+                  returnKeyType="next"
+                  blurOnSubmit={false}
+                  onSubmitEditing={() => {
+                    if (!savingEdit) void saveCell(true);
+                  }}
+                />
+                <Pressable
+                  style={[styles.modalInput, styles.decimalSeparatorButton]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Ввести запятую"
+                  onPress={() => setEditingValue((value) => /[.,]/.test(value) ? decimalDraft(value) : `${value || '0'},`)}
+                  disabled={savingEdit}
+                >
+                  <Text style={styles.decimalSeparatorText}>,</Text>
+                </Pressable>
+              </View>
+            )}
             <View style={styles.modalActions}>
               <Pressable style={styles.modalCancelButton} onPress={() => setEditingCell(null)} disabled={savingEdit}>
                 <Text style={styles.modalCancelText}>Отмена</Text>
@@ -2050,7 +2066,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                 <Text style={styles.modalContinueText}>Сохранить и продолжить</Text>
               </Pressable>
             </View>
-          </View>
+          </ScrollView>
         </View>
       </Modal>
 
@@ -2894,6 +2910,15 @@ const styles = StyleSheet.create({
     fontSize: 20,
     color: '#1f2f26',
     fontWeight: '500',
+  },
+  quantityCard: {
+    flexGrow: 0,
+    maxHeight: '95%',
+    padding: 0,
+  },
+  quantityContent: {
+    padding: 14,
+    gap: 12,
   },
   quantityInputRow: {
     flexDirection: 'row',

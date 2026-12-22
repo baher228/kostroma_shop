@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { computeDashboardSold, computeStockWithOrder, orderUnitsFromPacks } from '../../shared/dashboard-calculations.ts';
-import { acceptsDecimalDraft, normalizeQuantity } from '../../shared/decimal-input.ts';
+import { acceptsDecimalDraft, editQuantityDraft, normalizeQuantity } from '../../shared/decimal-input.ts';
 import { mgOrderAmount } from '../../shared/mg-order-amount.ts';
 
 test('current Fri-Mon sold formula uses current Thursday stock and Saturday order', async () => {
@@ -141,4 +141,21 @@ test('Хлеб keeps the thick line after Saturday «Продано», the weekl
   assert.match(source, /isWeekEndDate\(date\) \? 'week-end-col' : ''/);
   assert.match(source, /const usesWeekdayHeaders = usesMilkTones;/);
   assert.match(source, /usesWeekdayHeaders \? formatWeekdayDateShort\(date\) : formatDateShort\(date\)/);
+});
+
+test('inventory keypad keeps the comma visible and inserts at the caret', () => {
+  const press = (value, key, start = value.length, end = start) =>
+    editQuantityDraft(value, { start, end }, key, 4);
+  const comma = press('1', ',');
+  assert.deepEqual(comma, { value: '1,', selection: { start: 2, end: 2 } });
+  const fraction = editQuantityDraft(comma.value, comma.selection, '5', 4);
+  assert.equal(fraction.value, '1,5');
+  assert.equal(normalizeQuantity(fraction.value, 9999), '1.5');
+  assert.equal(press('15', ',', 1).value, '1,5');
+  assert.equal(press('', ',').value, '0,');
+  assert.equal(press('15', ',', 0, 2).value, '0,');
+  assert.equal(press('1,5', ','), null);
+  assert.equal(press('1,005', '2'), null);
+  assert.equal(press('1,5', 'Backspace').value, '1,');
+  assert.equal(press('1,', 'Backspace').value, '1');
 });

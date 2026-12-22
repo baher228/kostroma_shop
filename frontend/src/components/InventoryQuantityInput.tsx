@@ -10,7 +10,12 @@ type Props = {
   onNext: () => void;
 };
 
-const keys = [['1', '2', '3', '4', '5', 'Backspace'], ['6', '7', '8', '9', '0', ',']];
+const keys = [
+  ['1', '2', '3'],
+  ['4', '5', '6'],
+  ['7', '8', '9'],
+  [',', '0', 'Backspace'],
+];
 
 export function InventoryQuantityInput({ value, maximum, disabled, onChange, onNext }: Props) {
   const [selection, setSelection] = useState({ start: value.length, end: value.length });
@@ -67,14 +72,14 @@ const styles = StyleSheet.create({
   container: { gap: 8 },
   input: {
     backgroundColor: '#fff', color: '#1f2f26', borderWidth: 1, borderColor: '#c6d3c8',
-    borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, fontSize: 28, fontWeight: '600',
+    borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, fontSize: 34, fontWeight: '600',
   },
-  row: { flexDirection: 'row', gap: 6 },
+  row: { flexDirection: 'row', gap: 8 },
   key: {
-    flex: 1, minHeight: 48, borderRadius: 10, backgroundColor: '#e1ebe4',
+    flex: 1, minHeight: 76, borderRadius: 12, backgroundColor: '#e1ebe4',
     alignItems: 'center', justifyContent: 'center',
   },
   comma: { backgroundColor: '#badfc8' },
   pressed: { backgroundColor: '#93bea4' },
-  label: { color: '#1f2f26', fontSize: 24, fontWeight: '700' },
+  label: { color: '#1f2f26', fontSize: 36, fontWeight: '700' },
 });

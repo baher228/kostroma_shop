@@ -294,10 +294,13 @@ const InventoryPriceInput = ({ value, label, onCommit }: { value: number | null 
   );
 };
 
+const SALES_COLUMNS = DASHBOARD_COLUMNS.filter(column => column.key.startsWith('sold'));
 const SHOW_BREAD_WEEK_STOCK_COLUMN = false;
 
-export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; mode?: 'stock' | 'inventory' | 'markdown' }) => {
-  const isInventory = mode !== 'stock';
+export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; mode?: 'stock' | 'sales' | 'inventory' | 'markdown' }) => {
+  const isInventory = mode === 'inventory' || mode === 'markdown';
+  const isSales = mode === 'sales';
+  const dashboardColumns = isSales ? SALES_COLUMNS : DASHBOARD_COLUMNS;
   const isMarkdown = mode === 'markdown';
   const valueKind = isInventory ? mode : undefined;
   const countTitle = isMarkdown ? 'Уценка' : 'Инвентаризация';
@@ -387,7 +390,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
           shopId: resolvedShopId, businessCategory: activeBusinessCategory, kind: valueKind,
           ...(targetRange ?? { historyPage: String(page) }),
         }),
-        targetRange && activeBusinessCategory === 'Хлеб'
+        targetRange && !isSales && activeBusinessCategory === 'Хлеб'
           ? loadMarkdownValues(resolvedShopId, addDays(targetRange.from, -1), targetRange.to)
           : {},
         orderRange
@@ -483,7 +486,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
   const isBreadTable = activeBusinessCategory === 'Хлеб';
   // Хлеб: a thick line after every Saturday's «Продано». The «Остаток» column there (Saturday stock + order on Sunday) is switched off.
   const isWeekEndDate = (date: string) => isBreadTable && parseDateKey(date).getDay() === 6;
-  const isWeekStockDate = (date: string) => SHOW_BREAD_WEEK_STOCK_COLUMN && isWeekEndDate(date);
+  const isWeekStockDate = (date: string) => SHOW_BREAD_WEEK_STOCK_COLUMN && isWeekEndDate(date) && !isSales;
   const usesWeekdayHeaders = usesMilkTones;
   const eveningHeaderDate = (date: string) => usesWeekdayHeaders ? formatWeekdayDateShort(date) : formatDateShort(date);
   const eveningHeaderLines = (date: string) => usesWeekdayHeaders ? `${formatWeekdayName(date)}\n${formatDateShort(date)}` : formatDateShort(date);
@@ -751,18 +754,17 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
       'Вес упаковки, кг',
       'Срок годности, сут',
       'Цена в руб, с НДС',
-      ...(isInventory
-        ? loadedDates.map((date) => `Остаток (${formatDateLabel(date)})`)
-        : isMilkTable
+      ...(isMilkTable
         ? dashboardWeekStarts.flatMap((weekStart) => {
           const weeks = dashboardWeeksForStart(weekStart);
-          return DASHBOARD_COLUMNS.map((column) => {
+          return dashboardColumns.map((column) => {
             const subtitle = dashboardHeaderSubtitle(weeks, column).replace('\n', ' ');
             return subtitle ? `${column.title} (${subtitle})` : column.title;
           });
         })
         : loadedDates.flatMap((date) => {
           const stockDateLabel = eveningHeaderDate(date);
+          if (isSales) return [`Продано (${stockDateLabel})`];
           const orderDateLabel = eveningHeaderDate(usesEveningStockHeaders
             ? orderHeaderDateForStockDate(date, activeBusinessCategory)
             : dailyOrderDateForStockDate(date, activeBusinessCategory));
@@ -785,14 +787,13 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
         row.packWeightKg !== null ? String(row.packWeightKg) : '',
         row.shelfLifeDays !== null ? String(row.shelfLifeDays) : '',
         row.unitPriceRubVat !== null && row.unitPriceRubVat !== undefined ? String(row.unitPriceRubVat) : '',
-        ...(isInventory
-          ? loadedDates.map((date) => row.values[date] ?? '')
-          : isMilkTable
+        ...(isMilkTable
           ? dashboardWeekStarts.flatMap((weekStart) => {
             const values = rowValuesFor(row, dashboardWeeksForStart(weekStart));
-            return DASHBOARD_COLUMNS.map((column) => values[column.key] ?? '');
+            return dashboardColumns.map((column) => values[column.key] ?? '');
           })
           : loadedDates.flatMap((date) => {
+            if (isSales) return [soldFor(row, date)];
             const orderDate = dailyOrderDateForStockDate(date, activeBusinessCategory);
             return [
               row.values[date] ?? '',
@@ -809,11 +810,25 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${safeFileName(`${isInventory ? mode : 'manager_dashboard'}_${table.shop.name}_${loadedDates[0]}_${loadedDates[loadedDates.length - 1]}`)}.csv`;
+    link.download = `${safeFileName(`${isSales ? 'sales' : 'manager_dashboard'}_${table.shop.name}_${loadedDates[0]}_${loadedDates[loadedDates.length - 1]}`)}.csv`;
     document.body.appendChild(link);
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
+  };
+
+  const renderProductName = (row: Product) => {
+    const label = (
+      <>
+        <strong>{managerProductName(row.name)}</strong>
+        <small>{productReferenceLabel(row)}</small>
+      </>
+    );
+    return isSales ? label : (
+      <button type="button" className="manager-name-button" title="Изменить или удалить товар" onClick={() => openEditProduct(row)}>
+        {label}
+      </button>
+    );
   };
 
   const renderDashboardTable = (rows: Product[]) => (
@@ -825,7 +840,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
             <col className="manager-name-col-width" />
             {dashboardWeekStarts.map((weekStart) => (
               <React.Fragment key={weekStart}>
-                {DASHBOARD_COLUMNS.map((column) => (
+                {dashboardColumns.map((column) => (
                   <col key={`${weekStart}:${column.key}`} className={`dashboard-col-${column.kind}-width`} />
                 ))}
               </React.Fragment>
@@ -836,7 +851,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
               <th className="manager-name-col dashboard-name-header">Товар</th>
               {dashboardWeekStarts.flatMap((weekStart) => {
                 const weeks = dashboardWeeksForStart(weekStart);
-                return DASHBOARD_COLUMNS.map((column, columnIndex) => (
+                return dashboardColumns.map((column, columnIndex) => (
                     <th
                       key={`${weekStart}:${column.key}`}
                       className={`dashboard-col-${column.kind} dashboard-tone-${column.tone}${columnIndex === 0 ? ' week-start-col' : ''}`}
@@ -851,7 +866,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
           </thead>
           <tbody>
             {rows.length === 0 ? (
-              <tr><td colSpan={dashboardWeekStarts.length * DASHBOARD_COLUMNS.length + 1} className="manager-empty-row">Нет товаров в этой таблице</td></tr>
+              <tr><td colSpan={dashboardWeekStarts.length * dashboardColumns.length + 1} className="manager-empty-row">Нет товаров в этой таблице</td></tr>
             ) : rows.map((row, index) => {
               return (
                 <tr
@@ -861,16 +876,11 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
                     isBreadSectionBreakProduct(row) ? 'bread-section-end-row' : '',
                   ].filter(Boolean).join(' ') || undefined}
                 >
-                  <td className="manager-name-col">
-                    <button type="button" className="manager-name-button" title="Изменить или удалить товар" onClick={() => openEditProduct(row)}>
-                    <strong>{managerProductName(row.name)}</strong>
-                    <small>{productReferenceLabel(row)}</small>
-                  </button>
-                  </td>
+                  <td className="manager-name-col">{renderProductName(row)}</td>
                   {dashboardWeekStarts.flatMap((weekStart) => {
                     const weeks = dashboardWeeksForStart(weekStart);
                     const values = rowValuesFor(row, weeks);
-                    return DASHBOARD_COLUMNS.map((column, columnIndex) => {
+                    return dashboardColumns.map((column, columnIndex) => {
                     const value = values[column.key] ?? '';
                     const cellClassName = `dashboard-col-${column.kind} dashboard-value-${column.tone}${columnIndex === 0 ? ' week-start-col' : ''}`;
                     if (column.kind === 'order' && isManualOrderKey(column.key)) {
@@ -1048,10 +1058,14 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
             <col className="manager-name-col-width" />
             {loadedDates.flatMap((date) => (
               <React.Fragment key={date}>
-                <col className="dashboard-col-stock-width" />
-                {showsMarkdownColumns && <col className="dashboard-col-metric-width" />}
-                <col className="dashboard-col-order-width" />
-                {showsMgOrderAmount && <col className="dashboard-col-metric-width" />}
+                {!isSales && (
+                  <>
+                    <col className="dashboard-col-stock-width" />
+                    {showsMarkdownColumns && <col className="dashboard-col-metric-width" />}
+                    <col className="dashboard-col-order-width" />
+                    {showsMgOrderAmount && <col className="dashboard-col-metric-width" />}
+                  </>
+                )}
                 <col className="dashboard-col-metric-width" />
                 {isWeekStockDate(date) && <col className="dashboard-col-stock-width" />}
               </React.Fragment>
@@ -1062,27 +1076,32 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
               <th className="manager-name-col dashboard-name-header">Товар</th>
               {loadedDates.map((date) => (
                 <React.Fragment key={date}>
-                  <th data-week-start={date === windowStart ? windowStart : undefined}>
-                    {usesEveningStockHeaders ? 'Остаток вечер' : 'Остаток'}
-                    <small>{eveningHeaderLines(date)}</small>
-                  </th>
-                  {showsMarkdownColumns && (
-                    <th className="markdown-col">
-                      Уценка
-                      <small>{eveningHeaderLines(markdownDateForStockDate(date))}</small>
-                    </th>
+                  {!isSales && (
+                    <>
+                      <th data-week-start={date === windowStart ? windowStart : undefined}>
+                        {usesEveningStockHeaders ? 'Остаток вечер' : 'Остаток'}
+                        <small>{eveningHeaderLines(date)}</small>
+                      </th>
+                      {showsMarkdownColumns && (
+                        <th className="markdown-col">
+                          Уценка
+                          <small>{eveningHeaderLines(markdownDateForStockDate(date))}</small>
+                        </th>
+                      )}
+                      <th className={usesMilkTones ? 'dashboard-tone-order' : undefined}>
+                        {usesEveningStockHeaders ? 'Заказ на' : 'Заказ'}
+                        <small>{eveningHeaderLines(usesEveningStockHeaders ? orderHeaderDateForStockDate(date, activeBusinessCategory) : dailyOrderDateForStockDate(date, activeBusinessCategory))}</small>
+                      </th>
+                      {showsMgOrderAmount && (
+                        <th className="dashboard-tone-neutral">
+                          Заказ кг/шт
+                          <small>{eveningHeaderLines(orderHeaderDateForStockDate(date, activeBusinessCategory))}</small>
+                        </th>
+                      )}
+                    </>
                   )}
-                  <th className={usesMilkTones ? 'dashboard-tone-order' : undefined}>
-                    {usesEveningStockHeaders ? 'Заказ на' : 'Заказ'}
-                    <small>{eveningHeaderLines(usesEveningStockHeaders ? orderHeaderDateForStockDate(date, activeBusinessCategory) : dailyOrderDateForStockDate(date, activeBusinessCategory))}</small>
-                  </th>
-                  {showsMgOrderAmount && (
-                    <th className="dashboard-tone-neutral">
-                      Заказ кг/шт
-                      <small>{eveningHeaderLines(orderHeaderDateForStockDate(date, activeBusinessCategory))}</small>
-                    </th>
-                  )}
-                  <th className={[usesMilkTones ? 'dashboard-tone-yellow' : '', isWeekEndDate(date) ? 'week-end-col' : ''].filter(Boolean).join(' ') || undefined}>
+                  <th data-week-start={isSales && date === windowStart ? windowStart : undefined}
+                    className={[usesMilkTones ? 'dashboard-tone-yellow' : '', isWeekEndDate(date) ? 'week-end-col' : ''].filter(Boolean).join(' ') || undefined}>
                     Продано
                     <small>{eveningHeaderLines(date)}</small>
                   </th>
@@ -1098,7 +1117,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
           </thead>
           <tbody>
             {rows.length === 0 ? (
-              <tr><td colSpan={loadedDates.length * (3 + Number(showsMarkdownColumns) + Number(showsMgOrderAmount)) + loadedDates.filter(isWeekStockDate).length + 1} className="manager-empty-row">Нет товаров в этой таблице</td></tr>
+              <tr><td colSpan={loadedDates.length * (isSales ? 1 : 3 + Number(showsMarkdownColumns) + Number(showsMgOrderAmount)) + loadedDates.filter(isWeekStockDate).length + 1} className="manager-empty-row">Нет товаров в этой таблице</td></tr>
             ) : rows.map((row, index) => (
               <tr
                 key={row.productId}
@@ -1107,36 +1126,35 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
                   isBreadSectionBreakProduct(row) ? 'bread-section-end-row' : '',
                 ].filter(Boolean).join(' ') || undefined}
               >
-                <td className="manager-name-col">
-                  <button type="button" className="manager-name-button" title="Изменить или удалить товар" onClick={() => openEditProduct(row)}>
-                    <strong>{managerProductName(row.name)}</strong>
-                    <small>{productReferenceLabel(row)}</small>
-                  </button>
-                </td>
+                <td className="manager-name-col">{renderProductName(row)}</td>
                 {loadedDates.map((date) => {
                   const orderDate = dailyOrderDateForStockDate(date, activeBusinessCategory);
                   return (
                     <React.Fragment key={`${row.productId}:${date}`}>
-                      <td>
-                        <QuantityCellInput
-                          value={row.values[date] ?? ''}
-                          gridCol={`stock:${date}`}
-                          label={`${row.name}, ${formatDateLabel(date)}`}
-                          onCommit={(nextValue) => saveStockCell(row.productId, date, nextValue)}
-                        />
-                      </td>
-                      {showsMarkdownColumns && <td className="markdown-col">{markdownFor(row.productId, date) || '-'}</td>}
-                      <td className={usesMilkTones ? 'dashboard-value-order' : undefined}>
-                        <QuantityCellInput
-                          className=""
-                          gridCol={`order:${date}`}
-                          label={`Заказ: ${row.name}, ${formatDateShort(orderDate)}`}
-                          value={orderPacksForDate(row.productId, orderDate)}
-                          max={MAX_ORDER_PACKS}
-                          onCommit={(nextValue) => saveOrderCell(row.productId, orderDate, nextValue)}
-                        />
-                      </td>
-                      {showsMgOrderAmount && <td className="dashboard-value-neutral">{mgOrderAmount(row.orderQuantum, orderPacksForDate(row.productId, orderDate)) || '-'}</td>}
+                      {!isSales && (
+                        <>
+                          <td>
+                            <QuantityCellInput
+                              value={row.values[date] ?? ''}
+                              gridCol={`stock:${date}`}
+                              label={`${row.name}, ${formatDateLabel(date)}`}
+                              onCommit={(nextValue) => saveStockCell(row.productId, date, nextValue)}
+                            />
+                          </td>
+                          {showsMarkdownColumns && <td className="markdown-col">{markdownFor(row.productId, date) || '-'}</td>}
+                          <td className={usesMilkTones ? 'dashboard-value-order' : undefined}>
+                            <QuantityCellInput
+                              className=""
+                              gridCol={`order:${date}`}
+                              label={`Заказ: ${row.name}, ${formatDateShort(orderDate)}`}
+                              value={orderPacksForDate(row.productId, orderDate)}
+                              max={MAX_ORDER_PACKS}
+                              onCommit={(nextValue) => saveOrderCell(row.productId, orderDate, nextValue)}
+                            />
+                          </td>
+                          {showsMgOrderAmount && <td className="dashboard-value-neutral">{mgOrderAmount(row.orderQuantum, orderPacksForDate(row.productId, orderDate)) || '-'}</td>}
+                        </>
+                      )}
                       <td className={[usesMilkTones ? 'dashboard-value-yellow' : '', isWeekEndDate(date) ? 'week-end-col' : ''].filter(Boolean).join(' ') || undefined}>{soldFor(row, date) || '-'}</td>
                       {isWeekStockDate(date) && <td className="week-stock-col">{weekStockFor(row, date) || '-'}</td>}
                     </React.Fragment>
@@ -1159,8 +1177,8 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
   return (
     <section className="page-section stock-page-section">
       <PageHeader
-        title={isInventory ? countTitle : 'Остатки'}
-        subtitle={isInventory ? `История ${isMarkdown ? 'уценок' : 'инвентаризаций'} с планшетов по магазину и категории. Цену меняет только администратор.` : 'Менеджерская таблица остатков, заказов и продаж по магазину.'}
+        title={isInventory ? countTitle : isSales ? 'Продажи' : 'Остатки'}
+        subtitle={isInventory ? `История ${isMarkdown ? 'уценок' : 'инвентаризаций'} с планшетов по магазину и категории. Цену меняет только администратор.` : isSales ? 'Количество проданных товаров по данным остатков и заказов.' : 'Менеджерская таблица остатков, заказов и продаж по магазину.'}
         action={<RefreshButton onClick={() => load(selectedShopId, windowStart, true)} />} />
       <Feedback error={error} />
 
@@ -1209,14 +1227,16 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
               <button className="secondary" onClick={() => shiftWeek(1)} disabled={loadingMore}>Прогрузить дальше</button>
             </>
           )}
-          <ProductListActions
-            key={activeBusinessCategory}
-            session={session}
-            category={activeBusinessCategory}
-            rows={table?.rows}
-            disabled={loading || loadingMore}
-            onSaved={() => load(selectedShopId, windowStart, true)}
-          />
+          {!isSales && (
+            <ProductListActions
+              key={activeBusinessCategory}
+              session={session}
+              category={activeBusinessCategory}
+              rows={table?.rows}
+              disabled={loading || loadingMore}
+              onSaved={() => load(selectedShopId, windowStart, true)}
+            />
+          )}
           <button className="secondary" disabled={loading || loadingMore || !table} onClick={exportDashboard}>Экспорт в Excel</button>
         </div>
       </div>
@@ -1231,7 +1251,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
 
       <div className="manager-table-wrap" aria-busy={loading || loadingMore} inert={!isInventory && (loadingMore || table?.shop.id !== selectedShopId)}>
         {loading
-          ? <p className="manager-loading">{isInventory ? (isMarkdown ? 'Загружаем уценку...' : 'Загружаем инвентаризацию...') : 'Загружаем остатки...'}</p>
+          ? <p className="manager-loading">{isInventory ? (isMarkdown ? 'Загружаем уценку...' : 'Загружаем инвентаризацию...') : isSales ? 'Загружаем продажи...' : 'Загружаем остатки...'}</p>
           : isInventory
             ? renderInventoryTable()
             : stockGrid}

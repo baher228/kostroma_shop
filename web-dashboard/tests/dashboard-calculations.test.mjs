@@ -135,7 +135,7 @@ test('Хлеб keeps the thick line after Saturday «Продано», the weekl
 
   assert.match(source, /const SHOW_BREAD_WEEK_STOCK_COLUMN = false;/);
   assert.match(source, /const isWeekEndDate = \(date: string\) => isBreadTable && parseDateKey\(date\)\.getDay\(\) === 6;/);
-  assert.match(source, /const isWeekStockDate = \(date: string\) => SHOW_BREAD_WEEK_STOCK_COLUMN && isWeekEndDate\(date\);/);
+  assert.match(source, /const isWeekStockDate = \(date: string\) => SHOW_BREAD_WEEK_STOCK_COLUMN && isWeekEndDate\(date\) && !isSales;/);
   assert.match(source, /orderUnitsFromPacks\(orderPacksForDate\(row\.productId, dailyOrderDateForStockDate\(date, activeBusinessCategory\)\), row\.unitsInPack \?\? 1\);\r?\n    return computeStockWithOrder\(row\.values\[date\], orderUnits\);/);
   assert.match(source, /\{isWeekStockDate\(date\) && <td className="week-stock-col">\{weekStockFor\(row, date\) \|\| '-'\}<\/td>\}/);
   assert.match(source, /isWeekEndDate\(date\) \? 'week-end-col' : ''/);

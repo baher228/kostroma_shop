@@ -21,7 +21,8 @@ test('daily categories use preceding orders, same-date markdown, real zeros and 
     const values = { '2026-12-14': '2', '2026-12-15': '0', '2026-12-16': '3' };
     const days = readWeek({ ...product, businessCategory, values }, monday, source);
     assert.equal(days[0].arrival, null);
-    assert.deepEqual(days[1], { date: '2026-12-15', arrival: 3, sold: 5, stock: 0, markdown: 2, balance: 0 });
+    assert.equal(days[0].sold, null);
+    assert.deepEqual(days[1], { date: '2026-12-15', missingOpening: false, arrival: 3, sold: 5, stock: 0, markdown: 2, balance: 0 });
     assert.equal(days[2].balance, -3);
     assert.equal(days[3].sold, null);
     assert.equal(days[5].markdown, null);
@@ -45,7 +46,7 @@ test('week example uses distinct sales denominators for markdown and receipts', 
 
 test('four weeks span Sundays but use only 24 trading days and independent weekly flags', () => {
   assert.deepEqual(reportRange(monday, 4), { from: '2026-11-22', to: '2026-12-19' });
-  const dates = weekStarts(monday, 4).flatMap(start => Array.from({ length: 6 }, (_, i) => addDays(start, i)));
+  const dates = weekStarts(monday, 4).flatMap(start => Array.from({ length: 7 }, (_, i) => addDays(start, i - 1)));
   const rows = [0, 12, 1].map((stock, i) => ({
     ...product, productId: String(i), values: Object.fromEntries(dates.map(date => [date, String(stock)])),
   }));

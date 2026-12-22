@@ -92,7 +92,7 @@ function DayMap({ report, items }: { report: Report; items: Item[] }) {
 function issues(item: Item) {
   return item.days.flatMap(day => {
     const missing = [
-      day.stock === null && 'остаток', day.sold === null && 'продано',
+      day.missingOpening && 'остаток за предыдущий день', day.stock === null && 'остаток', day.sold === null && 'продано',
       day.arrival === null && 'приход', day.markdown === null && 'уценка',
       day.balance === null && day.arrival !== null && 'баланс',
     ].filter(Boolean);

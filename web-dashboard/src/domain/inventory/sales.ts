@@ -12,6 +12,7 @@ export type Day = {
   arrival: Amount;
   markdown: Amount;
   balance: Amount;
+  missingOpening: boolean;
 };
 
 export const weekStarts = (monday: string, period: Period) =>
@@ -41,10 +42,10 @@ export function readWeek(row: Product, monday: string, source: Source): Day[] {
     const rawMarkdown = source.markdowns[`${row.productId}:${date}`] ?? (row.businessCategory === 'Хлеб' ? '-' : undefined);
     const markdown = index === 5 ? null : rawMarkdown === '-' ? 0 : parseDecimal(rawMarkdown);
     // A missing closing count must not turn yesterday's inventory into sales.
-    const sold = stock === null ? null : parseDecimal(source.soldFor(row, date));
+    const sold = opening === null || stock === null ? null : parseDecimal(source.soldFor(row, date));
     const balance = opening === null || arrival === null || sold === null || stock === null
       ? null : roundQuantity(opening + arrival - sold - stock);
-    return { date, stock, sold, arrival, markdown, balance };
+    return { date, stock, sold, arrival, markdown, balance, missingOpening: opening === null };
   });
 }
 

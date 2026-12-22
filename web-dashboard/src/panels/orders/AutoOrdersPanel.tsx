@@ -1,4 +1,4 @@
-import { hasLineAfter } from '../../../../shared/product-display';
+import { withProductLines } from '../../../../shared/product-display';
 import { sortProductsLikeImage } from '../../productOrdering';
 import { ProductListActions } from '../products/ProductListActions';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -68,7 +68,7 @@ export function AutoOrdersPanel({ session }: { session: Session }) {
         products.set(r.id, row);
       });
     }
-    return sortProductsLikeImage([...products.values()]);
+    return withProductLines(sortProductsLikeImage([...products.values()]));
   }, [data, date, reserve, strategy]);
   const visible = rows.filter(r => r.name.toLowerCase().includes(query.trim().toLowerCase()));
   const shops = (data ?? []).map(h => h.shop);
@@ -175,7 +175,7 @@ export function AutoOrdersPanel({ session }: { session: Session }) {
             <th key={'total:'+g.number} className="total-col">Итого</th>,
             <th key={'weight:'+g.number} className="weight-col">Вес</th>,
           ])}</tr></thead>
-          <tbody>{visible.map((row,i) => <tr key={row.id} className={hasLineAfter(visible, i) ? 'product-line-after' : undefined}>
+          <tbody>{visible.map((row,i) => <tr key={row.id} className={row.lineAfter ? 'product-line-after' : undefined}>
             <td className="sticky order-name-col product-name">{row.name}</td>{groups.flatMap(g => {
               const {packs, weight} = totals(row, g.shops);
               const cells = g.shops.map(s => {

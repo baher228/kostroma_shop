@@ -67,7 +67,7 @@ import {
   orderUnitsFromPacks,
 } from '../../../shared/dashboard-calculations';
 import { acceptsDecimalDraft, decimalDraft, normalizeQuantity, parseDecimal } from '../../../shared/decimal-input';
-import { hasLineAfter, managerProductName } from '../../../shared/product-display';
+import { hasLineAfter, withProductLines, managerProductName } from '../../../shared/product-display';
 import { mgOrderAmount } from '../../../shared/mg-order-amount';
 import { isTabletEntryOpenForDate, isTabletEntryOpenToday } from '../../../shared/entry-window';
 import { useMinuteClock } from '../hooks/useMinuteClock';
@@ -539,12 +539,12 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
     if (activeTab !== 'stock') setQuery('');
   }, [activeTab]);
 
-  const visibleRows = useMemo(() => {
+  const orderedRows = useMemo(() => {
     if (!table) {
       return [];
     }
     const normalizedQuery = normalizeText(query);
-    let nextRows = table.rows;
+    let nextRows = withProductLines(sortStockTableRowsLikeImage(table.rows));
 
     if (normalizedQuery) {
       nextRows = nextRows.filter(
@@ -562,11 +562,6 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
   const usesMilkTones = (['Хлеб', 'Деликатесы', 'Сыр', 'Мороженое', 'Курица'] as BusinessCategory[]).includes(activeBusinessCategory);
   const usesEveningStockHeaders = activeBusinessCategory === 'Хлеб' || activeBusinessCategory === 'Деликатесы' || activeBusinessCategory === 'Сыр';
   const showsMgOrderAmount = activeBusinessCategory === 'Деликатесы';
-
-  const orderedRows = useMemo(
-    () => sortStockTableRowsLikeImage(visibleRows),
-    [visibleRows],
-  );
 
   const dashboardWeeks = useMemo(() => {
     if (!table) {
@@ -1098,7 +1093,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
             <Text style={styles.emptyRowText}>Нет товаров в этой таблице</Text>
           </View>
         ) : (
-          rows.map((row, index) => {
+          rows.map((row) => {
             const quantity = row.values[inventoryDate] ?? '';
             const sum = inventorySumFor(row.inventoryPrice, quantity);
             const pending = pendingKeys[`${row.productId}:${inventoryDate}`];
@@ -1107,7 +1102,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                 key={row.productId}
                 style={[
                   styles.row,
-                  hasLineAfter(rows, index) && styles.productLineAfter,
+                  row.lineAfter && styles.productLineAfter,
                 ]}
               >
                 <View style={[styles.cell, styles.nameCell, styles.workerCell, styles.inventoryNameColumn]}>
@@ -1191,12 +1186,12 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
               <Text style={[styles.headerText, styles.workerHeaderText]}>Товар</Text>
             </View>
           </View>
-          {rows.map((row, index) => (
+          {rows.map(row => (
             <View
               key={row.productId}
               style={[
                 styles.row,
-                hasLineAfter(rows, index) && styles.productLineAfter,
+                row.lineAfter && styles.productLineAfter,
               ]}
             >
               <View style={[styles.cell, styles.nameColumn, styles.nameCell, styles.workerNameColumn, styles.workerCell]}>
@@ -1240,12 +1235,12 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
               <Text style={styles.emptyRowText}>Нет товаров в этой таблице</Text>
             </View>
           ) : (
-            rows.map((row, index) => (
+            rows.map(row => (
               <View
                 key={row.productId}
                 style={[
                   styles.row,
-                  hasLineAfter(rows, index) && styles.productLineAfter,
+                  row.lineAfter && styles.productLineAfter,
                 ]}
               >
                 {table?.dates.map((date) => {
@@ -1319,13 +1314,13 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
               <Text style={styles.headerText}>Товар</Text>
             </View>
           </View>
-          {rows.map((row, index) => (
+          {rows.map(row => (
             <View
               key={row.productId}
               style={[
                 styles.row,
                 styles.dashboardDataRow,
-                hasLineAfter(rows, index) && styles.productLineAfter,
+                row.lineAfter && styles.productLineAfter,
               ]}
             >
               <View style={[styles.cell, styles.nameColumn, styles.nameCell, styles.dashboardNameCell]}>
@@ -1360,13 +1355,13 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                 <Text style={styles.emptyRowText}>Нет товаров в этой таблице</Text>
               </View>
             ) : (
-              rows.map((row, index) => (
+              rows.map(row => (
                 <View
                   key={row.productId}
                   style={[
                     styles.row,
                     styles.dashboardDataRow,
-                    hasLineAfter(rows, index) && styles.productLineAfter,
+                    row.lineAfter && styles.productLineAfter,
                   ]}
                 >
                   {table?.dates.map((date) => {
@@ -1474,7 +1469,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
               <Text style={styles.headerText}>Товар</Text>
             </View>
           </View>
-          {rows.map((row, index) => {
+          {rows.map((row) => {
             const reference = productReferenceLabel(row);
             return (
               <View
@@ -1482,7 +1477,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                 style={[
                   styles.row,
                   styles.dashboardDataRow,
-                  hasLineAfter(rows, index) && styles.productLineAfter,
+                  row.lineAfter && styles.productLineAfter,
                 ]}
               >
                 <View style={[styles.cell, styles.nameColumn, styles.nameCell, styles.dashboardNameCell]}>
@@ -1525,7 +1520,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                 <Text style={styles.emptyRowText}>Нет товаров в этой таблице</Text>
               </View>
             ) : (
-              rows.map((row, index) => {
+              rows.map((row) => {
               const values = dashboardRowValues(row);
               return (
                 <View
@@ -1533,7 +1528,7 @@ export const StockScreen = ({ session, onLogout }: StockScreenProps) => {
                   style={[
                     styles.row,
                     styles.dashboardDataRow,
-                    hasLineAfter(rows, index) && styles.productLineAfter,
+                    row.lineAfter && styles.productLineAfter,
                   ]}
                 >
                   {DASHBOARD_COLUMNS.map((column) => {

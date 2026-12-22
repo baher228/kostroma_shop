@@ -36,7 +36,7 @@ import { inventoryHistoryCell, inventoryHistoryColumns, type InventoryColumn } f
 import { intOrZero, messageOf, normalizeText } from '../../shared/format';
 import type { InventorySnapshotItem, Product, ProductCategory, ProductPayload, Session, Shop, StockTable } from '../../types';
 import type { BusinessCategory } from '../../types';
-import { hasLineAfter, managerProductName } from '../../../../shared/product-display';
+import { withProductLines, managerProductName } from '../../../../shared/product-display';
 import { mgOrderAmount } from '../../../../shared/mg-order-amount';
 import { acceptsDecimalDraft, decimalDraft, normalizeQuantity, parseDecimal } from '../../../../shared/decimal-input';
 import { sortProductsLikeImage } from '../../productOrdering';
@@ -437,12 +437,11 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
   const dashboardWeekStarts = useMemo(() => bufferedWeekStartsFor(windowStart), [windowStart]);
   const activeViewDates = useMemo(() => viewDatesForWindowStart(windowStart), [windowStart]);
 
-  const visibleRows = useMemo(() => {
+  const catalog = useMemo(() => withProductLines(sortProductsLikeImage(table?.rows ?? [])), [table]);
+  const orderedRows = useMemo(() => {
     const normalized = normalizeText(query);
-    return (table?.rows ?? []).filter((row) => !normalized || normalizeText(row.name).includes(normalized));
-  }, [query, table]);
-
-  const orderedRows = useMemo(() => sortProductsLikeImage(visibleRows), [visibleRows]);
+    return catalog.filter((row) => !normalized || normalizeText(row.name).includes(normalized));
+  }, [query, catalog]);
   const inventoryRows = useMemo(() => {
     if (!isInventory) return [];
     const products = new Set(table?.rows.map((product) => product.productId));
@@ -864,11 +863,11 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
           <tbody>
             {rows.length === 0 ? (
               <tr><td colSpan={dashboardWeekStarts.length * dashboardColumns.length + 1} className="manager-empty-row">Нет товаров в этой таблице</td></tr>
-            ) : rows.map((row, index) => {
+            ) : rows.map((row) => {
               return (
                 <tr
                   key={row.productId}
-                  className={hasLineAfter(rows, index) ? 'product-line-after' : undefined}
+                  className={row.lineAfter ? 'product-line-after' : undefined}
                 >
                   <td className="manager-name-col">{renderProductName(row)}</td>
                   {dashboardWeekStarts.flatMap((weekStart) => {
@@ -983,10 +982,10 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
           <tbody>
             {inventoryRows.length === 0 ? (
               <tr><td colSpan={inventoryColumns.length * 2 + 2} className="manager-empty-row">Нет товаров в этой таблице</td></tr>
-            ) : inventoryRows.map((row, index) => (
+            ) : inventoryRows.map(row => (
               <tr
                 key={row.productId}
-                className={row.product && hasLineAfter(orderedRows, index) ? 'product-line-after' : undefined}
+                className={row.product?.lineAfter ? 'product-line-after' : undefined}
               >
                 <td className="manager-name-col">
                   {row.product ? <button
@@ -1109,10 +1108,10 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
           <tbody>
             {rows.length === 0 ? (
               <tr><td colSpan={loadedDates.length * (isSales ? 1 : 3 + Number(showsMarkdownColumns) + Number(showsMgOrderAmount)) + loadedDates.filter(isWeekStockDate).length + 1} className="manager-empty-row">Нет товаров в этой таблице</td></tr>
-            ) : rows.map((row, index) => (
+            ) : rows.map(row => (
               <tr
                 key={row.productId}
-                className={hasLineAfter(rows, index) ? 'product-line-after' : undefined}
+                className={row.lineAfter ? 'product-line-after' : undefined}
               >
                 <td className="manager-name-col">{renderProductName(row)}</td>
                 {loadedDates.map((date) => {
@@ -1229,7 +1228,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
       </div>
 
       <div className="manager-meta-row">
-        <strong>Позиций: {visibleRows.length}</strong>
+        <strong>Позиций: {orderedRows.length}</strong>
         <strong>{isInventory ? `${categoryDisplayName(activeBusinessCategory)}: ${isMarkdown ? 'уценок' : 'инвентаризаций'} ${inventoryColumns.length}` : loadedRange ? `${categoryDisplayName(activeBusinessCategory)}: ${activeViewDates[0]} - ${activeViewDates[activeViewDates.length - 1]}` : ''}</strong>
         {loadingMore && <strong role="status">{table && table.shop.id !== selectedShopId
           ? `Загружаем данные… Пока показан магазин «${table.shop.name}»`

@@ -1,4 +1,4 @@
-import { hasLineAfter } from '../../../shared/product-display';
+import { withProductLines } from '../../../shared/product-display';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -178,16 +178,10 @@ export const OrderSheetPanel = ({ session, productActions }: OrderSheetPanelProp
       return [];
     }
     const normalizedQuery = query.trim().toLowerCase();
-    const rows: OrderSheetRow[] = [];
-    for (const row of sheet.rows) {
-      if (normalizedQuery && !row.productName.toLowerCase().includes(normalizedQuery)) {
-        continue;
-      }
-      rows.push(row);
-    }
-    return sortProductsLikeImage(
-      rows.map((row) => ({ ...row, name: row.productName, category: row.category })),
-    ).map(({ name: _name, ...row }) => row as OrderSheetRow);
+    const ordered = sortProductsLikeImage(
+      sheet.rows.map((row) => ({ ...row, name: row.productName, category: row.category })),
+    );
+    return withProductLines(ordered).filter(row => row.productName.toLowerCase().includes(normalizedQuery));
   }, [query, sheet]);
 
   const shopsByMachine = useMemo(() => {
@@ -312,8 +306,8 @@ export const OrderSheetPanel = ({ session, productActions }: OrderSheetPanelProp
           </View>
 
           <ScrollView style={styles.bodyScroll} nestedScrollEnabled>
-            {visibleRows.map((row, index) => (
-              <View key={row.productId} style={[styles.dataRow, hasLineAfter(visibleRows, index) && styles.productLineAfter]}>
+            {visibleRows.map(row => (
+              <View key={row.productId} style={[styles.dataRow, row.lineAfter && styles.productLineAfter]}>
                 <View style={[styles.cell, styles.nameColumn, styles.nameCell]}>
                   <Text numberOfLines={2} ellipsizeMode="tail" style={styles.nameText}>
                     {row.productName}

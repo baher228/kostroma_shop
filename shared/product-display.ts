@@ -32,3 +32,7 @@ export const hasLineAfter = (rows: LineRow[], index: number): boolean => {
   const next = rows[index + 1];
   return Boolean(next && row.category !== next.category);
 };
+
+// Resolve automatic boundaries in catalog order before a search hides neighboring products.
+export const withProductLines = <T extends LineRow>(rows: T[]) =>
+  rows.map((row, index) => ({ ...row, lineAfter: hasLineAfter(rows, index) }));

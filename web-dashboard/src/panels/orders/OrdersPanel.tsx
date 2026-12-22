@@ -1,4 +1,4 @@
-import { hasLineAfter } from '../../../../shared/product-display';
+import { withProductLines } from '../../../../shared/product-display';
 import { ProductListActions } from '../products/ProductListActions';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
@@ -101,16 +101,10 @@ export const OrdersPanel = ({ session }: { session: Session }) => {
     }
 
     const normalizedQuery = query.trim().toLowerCase();
-    const rows: OrderSheetRow[] = [];
-    for (const row of targetSheet.rows) {
-      if (normalizedQuery && !row.productName.toLowerCase().includes(normalizedQuery)) {
-        continue;
-      }
-      rows.push(row);
-    }
-    return sortProductsLikeImage(
-      rows.map((row) => ({ ...row, name: row.productName, category: row.category as ProductCategory })),
-    ).map(({ name: _name, ...row }) => row as OrderSheetRow);
+    const ordered = sortProductsLikeImage(
+      targetSheet.rows.map((row) => ({ ...row, name: row.productName, category: row.category as ProductCategory })),
+    );
+    return withProductLines(ordered).filter(row => row.productName.toLowerCase().includes(normalizedQuery));
   };
 
   const groupShopsByMachine = (targetSheet: OrderSheet | null): MachineGroup[] => {
@@ -349,8 +343,8 @@ export const OrdersPanel = ({ session }: { session: Session }) => {
                   </tr>
                 </thead>
                 <tbody>
-                  {visibleRows.map((row, index) => (
-                    <tr key={row.productId} className={hasLineAfter(visibleRows, index) ? 'product-line-after' : undefined}>
+                  {visibleRows.map(row => (
+                    <tr key={row.productId} className={row.lineAfter ? 'product-line-after' : undefined}>
                       {pairedShops.flatMap((shop) => {
                         const value = rowValue(row, shop.id);
                         return [
@@ -386,8 +380,8 @@ export const OrdersPanel = ({ session }: { session: Session }) => {
                 </tr>
               </thead>
               <tbody>
-                {visibleRows.map((row, index) => (
-                  <tr key={row.productId} className={hasLineAfter(visibleRows, index) ? 'product-line-after' : undefined}>
+                {visibleRows.map(row => (
+                  <tr key={row.productId} className={row.lineAfter ? 'product-line-after' : undefined}>
                     <td className="sticky order-name-col product-name">{row.productName}</td>
                     {machineGroups.flatMap((group) => {
                       const total = machineTotal(row, group.shops);

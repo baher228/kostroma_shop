@@ -1,3 +1,4 @@
+import { hasLineAfter } from '../../../../shared/product-display';
 import { sortProductsLikeImage } from '../../productOrdering';
 import { ProductListActions } from '../products/ProductListActions';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -13,7 +14,7 @@ import { groupOrderShops, orderLabelDate } from './orderSheet.ts';
 
 type History = { shop: Shop; stock: StockTable; orders: OrderValueEntry[] };
 type Cell = { packs: number | null; reason: string; actual?: number; fallback: boolean };
-type Row = { manualPosition?: number | null; id: string; name: string; category: string; packWeightKg: number | null; cells: Map<string, Cell> };
+type Row = { lineAfter?: boolean | null; manualPosition?: number | null; id: string; name: string; category: string; packWeightKg: number | null; cells: Map<string, Cell> };
 const strategies = { similar: 'Три похожих остатка', norm: 'SAP' };
 
 export function AutoOrdersPanel({ session }: { session: Session }) {
@@ -60,7 +61,7 @@ export function AutoOrdersPanel({ session }: { session: Session }) {
     for (const {shop, stock, orders} of data ?? []) {
       const actual = new Map(orders.filter(o => o.orderDate === date).map(o => [o.productId, o.packs]));
       recommendations(stock.rows, orders, date, reserve).forEach((r, i) => {
-        const row = products.get(r.id) ?? {id:r.id, name:r.name, manualPosition:stock.rows[i].manualPosition, category:stock.rows[i].category, packWeightKg:stock.rows[i].packWeightKg, cells:new Map<string, Cell>()};
+        const row = products.get(r.id) ?? {id:r.id, name:r.name, lineAfter:stock.rows[i].lineAfter, manualPosition:stock.rows[i].manualPosition, category:stock.rows[i].category, packWeightKg:stock.rows[i].packWeightKg, cells:new Map<string, Cell>()};
         const fallback = strategy === 'similar' && r.fallback;
         const reason = (fallback ? 'Расчёт SAP · ' : '') + r.reason;
         row.cells.set(shop.id, {packs:r[strategy], reason, fallback, actual:actual.get(r.id)});
@@ -174,7 +175,7 @@ export function AutoOrdersPanel({ session }: { session: Session }) {
             <th key={'total:'+g.number} className="total-col">Итого</th>,
             <th key={'weight:'+g.number} className="weight-col">Вес</th>,
           ])}</tr></thead>
-          <tbody>{visible.map((row,i) => <tr key={row.id} className={i && visible[i-1].category !== row.category ? 'subcategory-start-row' : undefined}>
+          <tbody>{visible.map((row,i) => <tr key={row.id} className={hasLineAfter(visible, i) ? 'product-line-after' : undefined}>
             <td className="sticky order-name-col product-name">{row.name}</td>{groups.flatMap(g => {
               const {packs, weight} = totals(row, g.shops);
               const cells = g.shops.map(s => {

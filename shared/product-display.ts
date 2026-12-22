@@ -18,3 +18,17 @@ export const managerProductName = (name: string): string => {
 
 export const isBreadSectionBreakProduct = (product: { category: string; name: string }): boolean =>
   product.category === 'Хлеб' && BREAD_SECTION_BREAK_PRODUCTS.has(product.name);
+
+type LineRow = { category: string; name?: string; lineAfter?: boolean | null };
+
+export const hasLineAfter = (rows: LineRow[], index: number): boolean => {
+  const row = rows[index];
+  if (!row) return false;
+  if (row.lineAfter != null) return row.lineAfter;
+  // Servers predating line settings only have the original bread dividers.
+  if (row.lineAfter === undefined && row.name && isBreadSectionBreakProduct({ category: row.category, name: row.name })) {
+    return true;
+  }
+  const next = rows[index + 1];
+  return Boolean(next && row.category !== next.category);
+};

@@ -36,7 +36,7 @@ import { inventoryHistoryCell, inventoryHistoryColumns, type InventoryColumn } f
 import { intOrZero, messageOf, normalizeText } from '../../shared/format';
 import type { InventorySnapshotItem, Product, ProductCategory, ProductPayload, Session, Shop, StockTable } from '../../types';
 import type { BusinessCategory } from '../../types';
-import { isBreadSectionBreakProduct, managerProductName } from '../../../../shared/product-display';
+import { hasLineAfter, managerProductName } from '../../../../shared/product-display';
 import { mgOrderAmount } from '../../../../shared/mg-order-amount';
 import { acceptsDecimalDraft, decimalDraft, normalizeQuantity, parseDecimal } from '../../../../shared/decimal-input';
 import { sortProductsLikeImage } from '../../productOrdering';
@@ -154,9 +154,6 @@ const orderFetchRangeForWindowStart = (weekStart: string, businessCategory: Busi
   }
   return dailyFormulaOrderRangeForWindowStart(weekStart, businessCategory);
 };
-
-const startsNewSubcategory = <T extends { category: string }>(rows: T[], index: number): boolean =>
-  index > 0 && rows[index - 1]?.category !== rows[index]?.category;
 
 const moveGridFocus = (input: HTMLInputElement, delta: number) => {
   const column = input.dataset.gridCol;
@@ -871,10 +868,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
               return (
                 <tr
                   key={row.productId}
-                  className={[
-                    startsNewSubcategory(rows, index) ? 'subcategory-start-row' : '',
-                    isBreadSectionBreakProduct(row) ? 'bread-section-end-row' : '',
-                  ].filter(Boolean).join(' ') || undefined}
+                  className={hasLineAfter(rows, index) ? 'product-line-after' : undefined}
                 >
                   <td className="manager-name-col">{renderProductName(row)}</td>
                   {dashboardWeekStarts.flatMap((weekStart) => {
@@ -992,10 +986,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
             ) : inventoryRows.map((row, index) => (
               <tr
                 key={row.productId}
-                className={[
-                  row.product && startsNewSubcategory(orderedRows, index) ? 'subcategory-start-row' : '',
-                  row.product && isBreadSectionBreakProduct(row.product) ? 'bread-section-end-row' : '',
-                ].filter(Boolean).join(' ') || undefined}
+                className={row.product && hasLineAfter(orderedRows, index) ? 'product-line-after' : undefined}
               >
                 <td className="manager-name-col">
                   {row.product ? <button
@@ -1121,10 +1112,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
             ) : rows.map((row, index) => (
               <tr
                 key={row.productId}
-                className={[
-                  startsNewSubcategory(rows, index) ? 'subcategory-start-row' : '',
-                  isBreadSectionBreakProduct(row) ? 'bread-section-end-row' : '',
-                ].filter(Boolean).join(' ') || undefined}
+                className={hasLineAfter(rows, index) ? 'product-line-after' : undefined}
               >
                 <td className="manager-name-col">{renderProductName(row)}</td>
                 {loadedDates.map((date) => {
@@ -1227,16 +1215,15 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
               <button className="secondary" onClick={() => shiftWeek(1)} disabled={loadingMore}>Прогрузить дальше</button>
             </>
           )}
-          {!isSales && (
-            <ProductListActions
-              key={activeBusinessCategory}
-              session={session}
-              category={activeBusinessCategory}
-              rows={table?.rows}
-              disabled={loading || loadingMore}
-              onSaved={() => load(selectedShopId, windowStart, true)}
-            />
-          )}
+          <ProductListActions
+            linesOnly={isSales}
+            key={activeBusinessCategory}
+            session={session}
+            category={activeBusinessCategory}
+            rows={table?.rows}
+            disabled={loading || loadingMore}
+            onSaved={() => load(selectedShopId, windowStart, true)}
+          />
           <button className="secondary" disabled={loading || loadingMore || !table} onClick={exportDashboard}>Экспорт в Excel</button>
         </div>
       </div>

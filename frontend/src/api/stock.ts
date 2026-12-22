@@ -128,6 +128,10 @@ export const stockApi = {
     return result.product;
   },
 
+  setProductLine: async (token: string, productId: string, lineAfter: boolean) => {
+    await request<ProductResponse>(`/api/stock/products/${productId}`, { method: 'PATCH', token, body: { lineAfter } });
+  },
+
   moveProduct: async (token: string, productId: string, placement: ProductPlacement) => {
     await request<ProductResponse>(`/api/stock/products/${productId}`, { method: 'PATCH', token, body: { placement } });
   },

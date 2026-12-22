@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { isBreadSectionBreakProduct, managerProductName } from '../../shared/product-display.ts';
+import { hasLineAfter, isBreadSectionBreakProduct, managerProductName } from '../../shared/product-display.ts';
 
 test('bread separator follows sliced toast bread, before the bran variety', () => {
   assert.equal(isBreadSectionBreakProduct({ category: 'Хлеб', name: 'Хлеб Тостовый 0.430 нарезка' }), true);
@@ -15,4 +15,17 @@ test('manager butter labels show the fat percentage before truncation-sensitive 
 
 test('manager product label keeps other products unchanged', () => {
   assert.equal(managerProductName('Творог 5% фольга 0.2'), 'Творог 5% фольга 0.2');
+});
+
+test('explicit product lines override automatic boundaries in both directions', () => {
+  const rows = [
+    { category: 'Хлеб', name: 'Хлеб Тостовый 0.430 нарезка', lineAfter: false },
+    { category: 'А', lineAfter: true },
+    { category: 'А', lineAfter: null },
+    { category: 'Б', lineAfter: false },
+    { category: 'В', lineAfter: true },
+  ];
+  assert.deepEqual(rows.map((_, index) => hasLineAfter(rows, index)), [false, true, true, false, true]);
+  assert.equal(hasLineAfter(rows, -1), false);
+  assert.equal(hasLineAfter([{ category: 'А', lineAfter: null }], 0), false);
 });

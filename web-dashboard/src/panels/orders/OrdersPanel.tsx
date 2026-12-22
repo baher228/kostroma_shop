@@ -1,3 +1,4 @@
+import { hasLineAfter } from '../../../../shared/product-display';
 import { ProductListActions } from '../products/ProductListActions';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
@@ -34,9 +35,6 @@ const nextOrderDateForCategory = (category: BusinessCategory): string => {
 
 // Курица is ordered as repeated «Номенклатура | магазин» column pairs, without machine totals.
 const usesPairedShopLayout = (category: BusinessCategory): boolean => category === 'Курица';
-
-const startsNewSubcategory = <T extends { category: string }>(rows: T[], index: number): boolean =>
-  index > 0 && rows[index - 1]?.category !== rows[index]?.category;
 
 export const OrdersPanel = ({ session }: { session: Session }) => {
   const initialDate = nextOrderDateForCategory(DEFAULT_BUSINESS_CATEGORY);
@@ -352,7 +350,7 @@ export const OrdersPanel = ({ session }: { session: Session }) => {
                 </thead>
                 <tbody>
                   {visibleRows.map((row, index) => (
-                    <tr key={row.productId} className={startsNewSubcategory(visibleRows, index) ? 'subcategory-start-row' : undefined}>
+                    <tr key={row.productId} className={hasLineAfter(visibleRows, index) ? 'product-line-after' : undefined}>
                       {pairedShops.flatMap((shop) => {
                         const value = rowValue(row, shop.id);
                         return [
@@ -389,7 +387,7 @@ export const OrdersPanel = ({ session }: { session: Session }) => {
               </thead>
               <tbody>
                 {visibleRows.map((row, index) => (
-                  <tr key={row.productId} className={startsNewSubcategory(visibleRows, index) ? 'subcategory-start-row' : undefined}>
+                  <tr key={row.productId} className={hasLineAfter(visibleRows, index) ? 'product-line-after' : undefined}>
                     <td className="sticky order-name-col product-name">{row.productName}</td>
                     {machineGroups.flatMap((group) => {
                       const total = machineTotal(row, group.shops);

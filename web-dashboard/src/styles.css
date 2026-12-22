@@ -2759,12 +2759,8 @@ input.manager-table-top-scroll {
   border-color: #8b9b90;
 }
 
-.manager-stock-table tbody tr.subcategory-start-row > td,
-.order-sheet-table tbody tr.subcategory-start-row > td {
-  border-top: 4px solid #526557;
-}
-
-.manager-stock-table tbody tr.bread-section-end-row > td {
+.manager-stock-table tbody tr.product-line-after > td,
+.order-sheet-table tbody tr.product-line-after > td {
   border-bottom: 4px solid #526557;
 }
 

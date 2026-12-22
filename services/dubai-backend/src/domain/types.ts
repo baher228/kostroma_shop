@@ -81,6 +81,7 @@ export type StockProduct = {
 
 export type StockTableRow = {
   manualPosition?: number | null;
+  lineAfter?: boolean | null;
   isActive?: boolean;
   productId: string;
   name: string;

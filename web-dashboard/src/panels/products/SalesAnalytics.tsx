@@ -8,6 +8,7 @@ import './sales.css';
 const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
 const decimal = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const num = (value: number | null) => value === null ? '—' : decimal.format(value);
+const rawQuantity = (value: number | null) => value === null ? '' : String(value).replace('.', ',');
 const pct = (value: number | null) => value === null ? '—' : Math.round(value * 100) + '%';
 const ratio = (a: number | null, b: number | null) => num(a) + ' / ' + num(b);
 const daily = (total: number | null, days: number) => total === null ? null : total / days;
@@ -140,7 +141,7 @@ function Results({ report, shop, category }: { report: Report; shop: string; cat
     const rows = [heading, ...stats, columns, ...visible.map(cells),
       ['Товар', 'Дата', 'Продано', 'Остаток', 'Приход', 'Уценка', 'Расхождение'],
       ...visible.flatMap(item => item.days.map(day => [item.product.name, formatDateLabel(day.date),
-        num(day.sold), num(day.stock), num(day.arrival), num(day.markdown), num(day.balance)]))];
+        ...[day.sold, day.stock, day.arrival, day.markdown, day.balance].map(rawQuantity)]))];
     const link = document.createElement('a');
     link.download = safeFileName(heading.join('_')) + '.csv';
     link.href = URL.createObjectURL(new Blob(['\uFEFF', buildCsv(rows)], { type: 'text/csv;charset=utf-8' }));

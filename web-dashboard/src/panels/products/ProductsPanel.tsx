@@ -306,7 +306,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
   const countTitle = isMarkdown ? 'Уценка' : 'Инвентаризация';
   const currentWeekStart = startOfWeek();
   const [activeBusinessCategory, setActiveBusinessCategory] = useState<BusinessCategory>(DEFAULT_BUSINESS_CATEGORY);
-  const analytics = isSales && period !== null && activeBusinessCategory !== 'Молоко';
+  const analytics = isSales && period !== null;
   const [shops, setShops] = useState<Shop[]>([]);
   const [table, setTable] = useState<StockTable | null>(null);
   const [selectedShopId, setSelectedShopId] = useState('');
@@ -347,7 +347,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
       const loaded: Record<string, string> = {};
       for (const markdownRow of markdownTable.rows) {
         for (const [date, value] of Object.entries(markdownRow.values)) {
-          if (analytics && value === '') loaded[`${markdownRow.productId}:${date}`] = '-';
+          if (analytics && activeBusinessCategory !== 'Молоко' && value === '') loaded[`${markdownRow.productId}:${date}`] = '-';
           if (value !== '' && value !== null && value !== undefined) loaded[`${markdownRow.productId}:${date}`] = String(value);
         }
       }
@@ -1266,12 +1266,9 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
         </div>
       </div>
 
-      {period && !analytics && (
-        <p className="manager-loading">В «Молоке» продажи указаны за интервалы Пн–Ср, Ср–Пт и Пт–Пн. Для аналитики по дням выберите другую категорию. Ниже показаны продажи за интервалы.</p>
-      )}
       {analytics ? (
         loading || loadingMore ? <p role="status">Загружаем аналитику…</p> :
-        table && <SalesAnalytics key={loadedKey} monday={windowStart} period={period} shop={table.shop.name}
+        <SalesAnalytics key={loadedKey} monday={windowStart} period={period} shop={table?.shop.name ?? 'Магазин не выбран'}
           category={categoryDisplayName(activeBusinessCategory)} products={catalog} orders={orderValues}
           markdowns={markdownValues} soldFor={soldFor} />
       ) : (

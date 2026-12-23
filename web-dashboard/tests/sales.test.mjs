@@ -72,3 +72,27 @@ test('recommendations respect low demand, order limits and decimal rounding', ()
   assert.equal(recommendation(5.0001, true, product).units, 7);
   assert.equal(recommendation(1, false, { minStockUnits: 3, maxStockUnits: null }).units, 3);
 });
+
+test('empty reports retain period axes and distinguish absent values from zero', () => {
+  for (const period of [1, 4]) {
+    const empty = salesReport([], monday, period, source);
+    assert.equal(empty.weeks.length, period);
+    assert.equal(empty.profile.length, 6);
+    assert.equal(empty.totals.sold, null);
+    const blank = salesReport([{ ...product, values: {} }], monday, period, { ...source, orders: {}, markdowns: {} });
+    assert.equal(blank.items[0].discounts, null);
+    assert.equal(blank.items[0].order, null);
+    assert.equal(blank.classes.size, 0);
+  }
+});
+
+test('milk shows recorded stock without treating interval sales or orders as daily', () => {
+  const values = { '2026-12-14': '5', '2026-12-15': '0' };
+  const days = readWeek({ ...product, businessCategory: 'Молоко', values }, monday, source);
+  assert.equal(days[0].markdown, null);
+  assert.equal(days[1].markdown, 2);
+  assert.equal(days[1].stock, 0);
+  assert.equal(days[1].sold, null);
+  assert.equal(days[1].arrival, null);
+  assert.equal(days[1].balance, null);
+});

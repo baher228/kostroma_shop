@@ -30,6 +30,7 @@ type Source = {
 };
 
 export function readWeek(row: Product, monday: string, source: Source): Day[] {
+  const intervalSales = row.businessCategory === 'Молоко';
   return Array.from({ length: 6 }, (_, index) => {
     const date = addDays(monday, index);
     const previous = addDays(date, -1);
@@ -38,11 +39,11 @@ export function readWeek(row: Product, monday: string, source: Source): Day[] {
     // The order entered in yesterday's block supplies today. Markdown is keyed
     // by its actual date in the API, even though tomorrow's block displays it.
     const packs = source.orders[`${row.productId}:${previous}`];
-    const arrival = parseDecimal(orderUnitsFromPacks(packs, row.unitsInPack ?? 1));
-    const rawMarkdown = source.markdowns[`${row.productId}:${date}`] ?? (row.businessCategory === 'Хлеб' ? '-' : undefined);
+    const arrival = intervalSales ? null : parseDecimal(orderUnitsFromPacks(packs, row.unitsInPack ?? 1));
+    const rawMarkdown = source.markdowns[`${row.productId}:${date}`] ?? (row.businessCategory === 'Хлеб' && stock !== null ? '-' : undefined);
     const markdown = index === 5 ? null : rawMarkdown === '-' ? 0 : parseDecimal(rawMarkdown);
     // A missing closing count must not turn yesterday's inventory into sales.
-    const sold = opening === null || stock === null ? null : parseDecimal(source.soldFor(row, date));
+    const sold = intervalSales || opening === null || stock === null ? null : parseDecimal(source.soldFor(row, date));
     const balance = opening === null || arrival === null || sold === null || stock === null
       ? null : roundQuantity(opening + arrival - sold - stock);
     return { date, stock, sold, arrival, markdown, balance, missingOpening: opening === null };

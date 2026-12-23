@@ -176,9 +176,16 @@ function SalesMap({ report, items }: { report: Report; items: Item[] }) {
           {month ? <>
             {item.weeks.map((w, i) => {
               const tone = (w.zeros ?? 0) >= 2 ? 'deficit' : w.zeros === 1 ? 'low' : w.excess ? 'surplus' : '';
+              const counts = w.days.filter(day => day.stock !== null);
+              const last = counts.at(-1);
+              const partial = w.stock === null && last;
+              const stockLabel = partial ? date(last.date) + ' · ост ' + num(last.stock) :
+                w.zeros ? 'без товара ' + w.zeros : 'ост ' + num(w.averageStock);
+              const stockDetail = partial ? counts.map(day => date(day.date) + ' · ост ' + num(day.stock)).join('\n') :
+                'Ср. остаток ' + num(w.averageStock);
               return <td key={i} className={w.stock === null ? 'unknown' : tone}
-                title={'Ср. остаток ' + num(w.averageStock) + ' · уценка ' + num(w.markdown)}>
-                <b>{num(w.sold)}</b><small>{w.zeros ? 'без товара ' + w.zeros : 'ост ' + num(w.averageStock)}</small>
+                title={stockDetail + ' · уценка ' + num(w.markdown)}>
+                <b>{num(w.sold)}</b><small>{stockLabel}</small>
               </td>;
             })}
             <td className={item.changes ? (item.trend! > 0 ? 'gain' : 'loss') : ''}>{signed(item.trend)}</td>

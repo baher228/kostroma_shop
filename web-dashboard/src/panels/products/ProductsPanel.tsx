@@ -1,4 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { reportRange, type Period } from '../../domain/inventory/sales';
+import { SalesAnalytics } from './SalesAnalytics';
 import { ProductListActions, OrderQuantumInput } from './ProductListActions';
 import { api } from '../../api';
 import { Feedback, Modal, NumberInput, PageHeader, RefreshButton } from '../../components/ui';
@@ -297,12 +299,14 @@ const SHOW_BREAD_WEEK_STOCK_COLUMN = false;
 export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; mode?: 'stock' | 'sales' | 'inventory' | 'markdown' }) => {
   const isInventory = mode === 'inventory' || mode === 'markdown';
   const isSales = mode === 'sales';
+  const [period, setPeriod] = useState<Period | null>(null);
   const dashboardColumns = isSales ? SALES_COLUMNS : DASHBOARD_COLUMNS;
   const isMarkdown = mode === 'markdown';
   const valueKind = isInventory ? mode : undefined;
   const countTitle = isMarkdown ? 'Уценка' : 'Инвентаризация';
   const currentWeekStart = startOfWeek();
   const [activeBusinessCategory, setActiveBusinessCategory] = useState<BusinessCategory>(DEFAULT_BUSINESS_CATEGORY);
+  const analytics = isSales && period !== null && activeBusinessCategory !== 'Молоко';
   const [shops, setShops] = useState<Shop[]>([]);
   const [table, setTable] = useState<StockTable | null>(null);
   const [selectedShopId, setSelectedShopId] = useState('');
@@ -337,14 +341,19 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
   const loadMarkdownValues = async (shopId: string, from: string, to: string): Promise<Record<string, string>> => {
     try {
       const markdownTable = await api.stock.table(session.token, { shopId, businessCategory: activeBusinessCategory, from, to, kind: 'markdown' });
+      if (markdownTable.shop.id !== shopId || markdownTable.businessCategory !== activeBusinessCategory) {
+        throw new Error('Не удалось сверить магазин и категорию уценки.');
+      }
       const loaded: Record<string, string> = {};
       for (const markdownRow of markdownTable.rows) {
         for (const [date, value] of Object.entries(markdownRow.values)) {
+          if (analytics && value === '') loaded[`${markdownRow.productId}:${date}`] = '-';
           if (value !== '' && value !== null && value !== undefined) loaded[`${markdownRow.productId}:${date}`] = String(value);
         }
       }
       return loaded;
-    } catch {
+    } catch (error) {
+      if (analytics) throw error;
       return {};
     }
   };
@@ -352,15 +361,19 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
   const load = async (shopId = selectedShopId, nextWindowStart = windowStart, force = false) => {
     const cachedShopId = shopId || shops[0]?.id || '';
     const request = ++loadSequence.current;
-    const tableKey = (id: string, page = historyPage) => `${id}:${activeBusinessCategory}:${mode}:${page}`;
-    const targetRange = isInventory ? undefined : stockFetchRangeForWindowStart(nextWindowStart, activeBusinessCategory);
+    const tableKey = (id: string, page = historyPage) => `${id}:${activeBusinessCategory}:${mode}:${page}:${period ?? 0}`;
+    const analysisRange = analytics ? reportRange(nextWindowStart, period) : undefined;
+    const targetRange = isInventory ? undefined : analysisRange ?? stockFetchRangeForWindowStart(nextWindowStart, activeBusinessCategory);
     const hasCurrentTable = Boolean(table && loadedKey === tableKey(cachedShopId));
     if (!force && hasCurrentTable && (!targetRange || (loadedRange?.from === targetRange.from && loadedRange.to === targetRange.to))) {
       setLoading(false);
       setLoadingMore(false);
       return;
     }
-    const keepTable = hasCurrentTable || (!isInventory && table?.businessCategory === activeBusinessCategory);
+    const sameView = isSales
+      ? !!table && loadedKey === tableKey(table.shop.id)
+      : !isInventory && table?.businessCategory === activeBusinessCategory;
+    const keepTable = hasCurrentTable || sameView;
     setLoading(!keepTable);
     setLoadingMore(keepTable);
     setError('');
@@ -381,13 +394,15 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
         return;
       }
       const page = shopId === resolvedShopId ? historyPage : 0;
-      const orderRange = !isInventory && orderFetchRangeForWindowStart(nextWindowStart, activeBusinessCategory);
+      const orderRange = analysisRange ?? (!isInventory && orderFetchRangeForWindowStart(nextWindowStart, activeBusinessCategory));
       const [nextTable, nextMarkdownValues, nextOrderValues] = await Promise.all([
         api.stock.table(session.token, {
           shopId: resolvedShopId, businessCategory: activeBusinessCategory, kind: valueKind,
           ...(targetRange ?? { historyPage: String(page) }),
         }),
-        targetRange && !isSales && activeBusinessCategory === 'Хлеб'
+        analysisRange
+          ? loadMarkdownValues(resolvedShopId, analysisRange.from, analysisRange.to)
+          : targetRange && !isSales && activeBusinessCategory === 'Хлеб'
           ? loadMarkdownValues(resolvedShopId, addDays(targetRange.from, -1), targetRange.to)
           : {},
         orderRange
@@ -427,7 +442,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
   useLayoutEffect(() => {
     void load(selectedShopId, windowStart);
     return () => { loadSequence.current += 1; };
-  }, [session.token, selectedShopId, windowStart, activeBusinessCategory, historyPage, mode]);
+  }, [session.token, selectedShopId, windowStart, activeBusinessCategory, historyPage, mode, period]);
 
   const loadedDates = useMemo(() => {
     const range = visibleStockRangeForWindowStart(windowStart);
@@ -1157,9 +1172,9 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
 
   // The selector and loading status can change without rebuilding thousands of cells.
   const stockGrid = useMemo(() => {
-    if (isInventory || loading || table?.businessCategory !== activeBusinessCategory) return null;
+    if (analytics || isInventory || loading || table?.businessCategory !== activeBusinessCategory) return null;
     return isMilkTable ? renderDashboardTable(orderedRows) : renderDailyTable(orderedRows);
-  }, [mode, loading, table, activeBusinessCategory, orderedRows, windowStart, orderValues, markdownValues, session.token]);
+  }, [mode, analytics, loading, table, activeBusinessCategory, orderedRows, windowStart, orderValues, markdownValues, session.token]);
 
   return (
     <section className="page-section stock-page-section">
@@ -1170,6 +1185,16 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
       <Feedback error={error} />
 
       <div className="manager-controls">
+        {isSales && (
+          <div className="manager-view-tabs">
+            <button className={!period ? 'active' : ''} aria-pressed={!period} onClick={() => setPeriod(null)}>Продано</button>
+            <button className={period ? 'active' : ''} aria-pressed={!!period} onClick={() => {
+              if (period) return;
+              if (windowStart === startOfWeek() && new Date().getDay() !== 0) shiftWeek(-1);
+              setPeriod(1);
+            }}>Аналитика</button>
+          </div>
+        )}
         <div className="category-tabs">
           {BUSINESS_CATEGORIES.map((category) => (
             <button
@@ -1184,7 +1209,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
             </button>
           ))}
         </div>
-        <input className="manager-search" placeholder="Поиск товара" value={query} onChange={(event) => setQuery(event.target.value)} />
+        {!analytics && <input className="manager-search" placeholder="Поиск товара" value={query} onChange={(event) => setQuery(event.target.value)} />}
         <div className="manager-button-row">
           <select value={selectedShopId} onChange={(event) => {
             setHistoryPage(0);
@@ -1205,6 +1230,16 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
           )}
           {!isInventory && (
             <>
+              {analytics && (
+                <div className="manager-view-tabs">
+                  {([1, 4] as const).map(size => (
+                    <button key={size} className={period === size ? 'active' : ''} aria-pressed={period === size}
+                      onClick={() => setPeriod(size)}>
+                      {size === 1 ? 'Неделя' : 'Месяц'} {formatDateShort(addDays(windowStart, size === 1 ? 0 : -21))}–{formatDateShort(addDays(windowStart, 5))}
+                    </button>
+                  ))}
+                </div>
+              )}
               <button className="secondary" onClick={() => shiftWeek(-1)} disabled={loadingMore}>Прогрузить назад</button>
               <button className="secondary" onClick={() => {
                 const todayWeek = startOfWeek();
@@ -1214,34 +1249,50 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
               <button className="secondary" onClick={() => shiftWeek(1)} disabled={loadingMore}>Прогрузить дальше</button>
             </>
           )}
-          <ProductListActions
-            linesOnly={isSales}
-            key={activeBusinessCategory}
-            session={session}
-            category={activeBusinessCategory}
-            rows={table?.rows}
-            disabled={loading || loadingMore}
-            onSaved={() => load(selectedShopId, windowStart, true)}
-          />
-          <button className="secondary" disabled={loading || loadingMore || !table} onClick={exportDashboard}>Экспорт в Excel</button>
+          {!analytics && (
+            <>
+              <ProductListActions
+                linesOnly={isSales}
+                key={activeBusinessCategory}
+                session={session}
+                category={activeBusinessCategory}
+                rows={table?.rows}
+                disabled={loading || loadingMore}
+                onSaved={() => load(selectedShopId, windowStart, true)}
+              />
+              <button className="secondary" disabled={loading || loadingMore || !table} onClick={exportDashboard}>Экспорт в Excel</button>
+            </>
+          )}
         </div>
       </div>
 
-      <div className="manager-meta-row">
-        <strong>Позиций: {orderedRows.length}</strong>
-        <strong>{isInventory ? `${categoryDisplayName(activeBusinessCategory)}: ${isMarkdown ? 'уценок' : 'инвентаризаций'} ${inventoryColumns.length}` : loadedRange ? `${categoryDisplayName(activeBusinessCategory)}: ${activeViewDates[0]} - ${activeViewDates[activeViewDates.length - 1]}` : ''}</strong>
-        {loadingMore && <strong role="status">{table && table.shop.id !== selectedShopId
-          ? `Загружаем данные… Пока показан магазин «${table.shop.name}»`
-          : 'Загружаем данные…'}</strong>}
-      </div>
+      {period && !analytics && (
+        <p className="manager-loading">В «Молоке» продажи указаны за интервалы Пн–Ср, Ср–Пт и Пт–Пн. Для аналитики по дням выберите другую категорию. Ниже показаны продажи за интервалы.</p>
+      )}
+      {analytics ? (
+        loading || loadingMore ? <p role="status">Загружаем аналитику…</p> :
+        table && <SalesAnalytics key={loadedKey} monday={windowStart} period={period} shop={table.shop.name}
+          category={categoryDisplayName(activeBusinessCategory)} products={catalog} orders={orderValues}
+          markdowns={markdownValues} soldFor={soldFor} />
+      ) : (
+        <>
+          <div className="manager-meta-row">
+            <strong>Позиций: {orderedRows.length}</strong>
+            <strong>{isInventory ? `${categoryDisplayName(activeBusinessCategory)}: ${isMarkdown ? 'уценок' : 'инвентаризаций'} ${inventoryColumns.length}` : loadedRange ? `${categoryDisplayName(activeBusinessCategory)}: ${activeViewDates[0]} - ${activeViewDates[activeViewDates.length - 1]}` : ''}</strong>
+            {loadingMore && <strong role="status">{table && table.shop.id !== selectedShopId
+              ? `Загружаем данные… Пока показан магазин «${table.shop.name}»`
+              : 'Загружаем данные…'}</strong>}
+          </div>
 
-      <div className="manager-table-wrap" aria-busy={loading || loadingMore} inert={!isInventory && (loadingMore || table?.shop.id !== selectedShopId)}>
-        {loading
-          ? <p className="manager-loading">{isInventory ? (isMarkdown ? 'Загружаем уценку...' : 'Загружаем инвентаризацию...') : isSales ? 'Загружаем продажи...' : 'Загружаем остатки...'}</p>
-          : isInventory
-            ? renderInventoryTable()
-            : stockGrid}
-      </div>
+          <div className="manager-table-wrap" aria-busy={loading || loadingMore} inert={!isInventory && (loadingMore || table?.shop.id !== selectedShopId)}>
+            {loading
+              ? <p className="manager-loading">{isInventory ? (isMarkdown ? 'Загружаем уценку...' : 'Загружаем инвентаризацию...') : isSales ? 'Загружаем продажи...' : 'Загружаем остатки...'}</p>
+              : isInventory
+                ? renderInventoryTable()
+                : stockGrid}
+          </div>
+        </>
+      )}
 
       {editingProduct && (
         <Modal title="Изменить товар" onClose={() => setEditingProduct(null)}>

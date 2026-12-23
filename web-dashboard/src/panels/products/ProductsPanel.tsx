@@ -347,7 +347,7 @@ export const ProductsPanel = ({ session, mode = 'stock' }: { session: Session; m
       const loaded: Record<string, string> = {};
       for (const markdownRow of markdownTable.rows) {
         for (const [date, value] of Object.entries(markdownRow.values)) {
-          if (analytics && value === '') loaded[`${markdownRow.productId}:${date}`] = '-';
+          if (analytics && activeBusinessCategory !== 'Молоко' && value === '') loaded[`${markdownRow.productId}:${date}`] = '-';
           if (value !== '' && value !== null && value !== undefined) loaded[`${markdownRow.productId}:${date}`] = String(value);
         }
       }

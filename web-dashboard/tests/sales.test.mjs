@@ -89,6 +89,8 @@ test('empty reports retain period axes and distinguish absent values from zero',
 test('milk shows recorded stock without treating interval sales or orders as daily', () => {
   const values = { '2026-12-14': '5', '2026-12-15': '0' };
   const days = readWeek({ ...product, businessCategory: 'Молоко', values }, monday, source);
+  assert.equal(days[0].markdown, null);
+  assert.equal(days[1].markdown, 2);
   assert.equal(days[1].stock, 0);
   assert.equal(days[1].sold, null);
   assert.equal(days[1].arrival, null);

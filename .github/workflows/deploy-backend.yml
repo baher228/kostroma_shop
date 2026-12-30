@@ -21,6 +21,8 @@ on:
       - 'docker-compose.ru.yml'
       - 'docker-compose.dubai.yml'
       - 'ops/minio/**'
+      - 'ops/ai-qc-spark/compose-ru.sh'
+      - 'ops/ai-qc-spark/docker-compose.ru-tailnet.yml'
       - 'services/ru-backend/**'
       - 'services/dubai-backend/**'
       - 'services/shared/**'
@@ -156,7 +158,7 @@ jobs:
         if: env.REGION == 'all' || env.REGION == 'ru'
         run: |
           PORT="${SSH_PORT:-22}"
-          ssh -p "$PORT" "$SSH_USER@$SSH_HOST" "cd '$APP_PATH' && DOCKER_BUILDKIT=0 timeout 600 docker build -f services/ru-backend/Dockerfile -t analitika-backend-ru . && timeout 60 docker compose -f docker-compose.ru.yml run --rm --no-deps backend-ru node dist/quality-control/preflight.js && timeout 180 docker compose -f docker-compose.ru.yml --profile qc up -d --no-build --wait minio && timeout 60 docker compose -f docker-compose.ru.yml --profile qc run --rm --no-deps minio-init && timeout 60 docker compose -f docker-compose.ru.yml run --rm --no-deps backend-ru node dist/quality-control/storagePreflight.js && timeout 120 docker compose -f docker-compose.ru.yml up -d --no-deps --wait postgres-ru && timeout 30 bash scripts/rotate-ru-db-password.sh && timeout 120 docker compose -f docker-compose.ru.yml up -d --no-build backend-ru"
+          ssh -p "$PORT" "$SSH_USER@$SSH_HOST" "cd '$APP_PATH' && DOCKER_BUILDKIT=0 timeout 600 docker build -f services/ru-backend/Dockerfile -t analitika-backend-ru . && timeout 60 bash ops/ai-qc-spark/compose-ru.sh run --rm --no-deps backend-ru node dist/quality-control/preflight.js && timeout 180 bash ops/ai-qc-spark/compose-ru.sh --profile qc up -d --no-build --wait minio && timeout 60 bash ops/ai-qc-spark/compose-ru.sh --profile qc run --rm --no-deps minio-init && timeout 60 bash ops/ai-qc-spark/compose-ru.sh run --rm --no-deps backend-ru node dist/quality-control/storagePreflight.js && timeout 120 bash ops/ai-qc-spark/compose-ru.sh up -d --no-deps --wait postgres-ru && timeout 30 bash scripts/rotate-ru-db-password.sh && timeout 120 bash ops/ai-qc-spark/compose-ru.sh up -d --no-build backend-ru"
 
       - name: Smoke test RU backend
         if: (env.REGION == 'all' || env.REGION == 'ru') && vars.RU_HEALTH_URL != ''

@@ -1,8 +1,9 @@
-import { qcConfig } from './config';
+import { qcConfig, usesSpark } from './config';
 import { GigaChatAnalysisProvider, NexaraSttProvider } from './providers';
 import { MinioQcStorage } from './storage';
 import { assembleDialog, hasUsableSpeech, isScorableDialog } from './dialog';
-import { LlmAnalysisProvider, QcError, QcStorage, SttProvider } from './types';
+import { LlmAnalysisProvider, QcError, QcJob, QcStorage, SttProvider } from './types';
+import { SparkAnalysisProvider, SparkSttProvider, SparkTransport } from './sparkProvider';
 import { QualityControlRepository } from '../repositories/qualityControlRepository';
 
 export type QualityControlWorkerOptions = {
@@ -17,6 +18,8 @@ export type QualityControlWorkerOptions = {
   contextWaitMs?: number;
   scoreWholeDialogs?: boolean;
   nexaraBalanceCooldownMs?: number;
+  sparkRetryDelayMs?: number;
+  separateStages?: boolean;
 };
 
 const normalizeProcessingError = (error: unknown): QcError => {
@@ -25,14 +28,14 @@ const normalizeProcessingError = (error: unknown): QcError => {
 };
 
 export class QualityControlWorker {
-  private timer: NodeJS.Timeout | undefined;
+  private readonly timers = new Map<QcJob['stage'] | undefined, NodeJS.Timeout>();
+  private readonly active = new Set<Promise<boolean>>();
   private stopping = false;
-  private active: Promise<boolean> | undefined;
 
   constructor(private readonly options: QualityControlWorkerOptions) {}
 
-  async runOnce(): Promise<boolean> {
-    const job = await this.options.repository.claimJob(this.options.maxAttempts, this.options.leaseMs);
+  async runOnce(stage?: QcJob['stage']): Promise<boolean> {
+    const job = await this.options.repository.claimJob(this.options.maxAttempts, this.options.leaseMs, stage);
     if (!job) return false;
     try {
       if (job.stage === 'transcription') {
@@ -86,6 +89,11 @@ export class QualityControlWorker {
       }
     } catch (error) {
       const safe = normalizeProcessingError(error);
+      if (safe.code === 'SPARK_UNAVAILABLE') {
+        await this.options.repository.deferJob(job, this.options.sparkRetryDelayMs ?? 60_000, safe);
+        console.warn(`QC job deferred jobId=${job.id} stage=${job.stage} code=${safe.code}`);
+        return true;
+      }
       if (job.stage === 'transcription' && safe.code === 'NEXARA_BALANCE_ERROR') {
         const cooldownMs = this.options.nexaraBalanceCooldownMs ?? 900_000;
         if (await this.options.repository.deferTranscriptionForBalance(job, cooldownMs)) {
@@ -102,29 +110,36 @@ export class QualityControlWorker {
   }
 
   start() {
-    if (this.timer || this.active) return;
+    if (this.timers.size || this.active.size) return;
     this.stopping = false;
-    const tick = async () => {
+    const stages: Array<QcJob['stage'] | undefined> = this.options.separateStages
+      ? ['transcription', 'analysis'] : [undefined];
+    for (const stage of stages) this.schedule(stage, 0);
+  }
+
+  private schedule(stage: QcJob['stage'] | undefined, delay: number) {
+    this.timers.set(stage, setTimeout(async () => {
+      this.timers.delete(stage);
       if (this.stopping) return;
+      const task = this.runOnce(stage);
+      this.active.add(task);
+      let processed = false;
       try {
-        this.active = this.runOnce();
-        const processed = await this.active;
-        this.active = undefined;
-        if (!this.stopping) this.timer = setTimeout(tick, processed ? 0 : this.options.pollIntervalMs);
+        processed = await task;
       } catch {
-        this.active = undefined;
         console.warn('QC worker polling failed code=QC_QUEUE_UNAVAILABLE');
-        if (!this.stopping) this.timer = setTimeout(tick, this.options.pollIntervalMs);
+      } finally {
+        this.active.delete(task);
+        if (!this.stopping) this.schedule(stage, processed ? 0 : this.options.pollIntervalMs);
       }
-    };
-    this.timer = setTimeout(tick, 0);
+    }, delay));
   }
 
   async stop() {
     this.stopping = true;
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = undefined;
-    await this.active;
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
+    await Promise.allSettled(this.active);
   }
 }
 
@@ -139,17 +154,26 @@ export const createQualityControlWorker = () => {
     maxAudioBytes: qcConfig.maxUploadBytes,
     timeoutMs: qcConfig.storageTimeoutMs,
   });
+  const spark = usesSpark()
+    ? new SparkTransport({ baseUrl: qcConfig.sparkApiUrl, apiKey: qcConfig.sparkApiKey, proxyUrl: qcConfig.sparkHttpProxy })
+    : undefined;
   return new QualityControlWorker({
     repository,
     storage,
-    stt: new NexaraSttProvider({
+    stt: spark && qcConfig.sttProvider === 'spark' ? new SparkSttProvider(spark, qcConfig.sparkSttTimeoutMs) : new NexaraSttProvider({
       apiKey: qcConfig.nexaraApiKey,
       baseUrl: qcConfig.nexaraBaseUrl,
       model: qcConfig.nexaraModel || undefined,
       timeoutMs: qcConfig.nexaraTimeoutMs,
       diarization: true,
     }),
-    analysis: new GigaChatAnalysisProvider({
+    analysis: spark && qcConfig.llmProvider === 'spark' ? new SparkAnalysisProvider(spark, {
+      model: qcConfig.sparkLlmModel,
+      timeoutMs: qcConfig.sparkLlmTimeoutMs,
+      maxTranscriptChars: qcConfig.sparkLlmMaxTranscriptChars,
+      maxTokens: qcConfig.sparkLlmMaxTokens,
+      requireClaimEvidence: qcConfig.scoreWholeDialogs,
+    }) : new GigaChatAnalysisProvider({
       credentials: qcConfig.gigachatAuthKey,
       scope: qcConfig.gigachatScope,
       baseUrl: qcConfig.gigachatBaseUrl,
@@ -167,5 +191,7 @@ export const createQualityControlWorker = () => {
     pollIntervalMs: qcConfig.pollIntervalMs,
     contextWaitMs: 360000,
     scoreWholeDialogs: qcConfig.scoreWholeDialogs,
+    separateStages: qcConfig.sttProvider === 'spark' && qcConfig.llmProvider === 'spark',
+    sparkRetryDelayMs: qcConfig.sparkRetryDelayMs,
   });
 };

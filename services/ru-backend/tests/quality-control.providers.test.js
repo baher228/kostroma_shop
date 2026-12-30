@@ -5,6 +5,7 @@ const path = require('node:path');
 const { NexaraSttProvider, GigaChatAnalysisProvider, mapNexaraTranscript } = require('../dist/quality-control/providers');
 const { validateAnalysis, classifyQuality, calculateOverallScore, criterionKeys, dialogAnalysisJsonSchema } = require('../dist/quality-control/analysis');
 const { qcConfig, validateQcConfig } = require('../dist/quality-control/config');
+const { SparkTransport, SparkSttProvider, SparkAnalysisProvider } = require('../dist/quality-control/sparkProvider');
 
 test('QC production preflight accepts explicit standard DB names without opening DB or provider connections', () => {
   const result = spawnSync(process.execPath, [path.resolve(__dirname, '../dist/quality-control/preflight.js')], {
@@ -70,6 +71,59 @@ function completion(analysis = validAnalysis(), finishReason = 'stop') {
 function fakeGiga(result, config = {}) {
   return new GigaChatAnalysisProvider({ credentials: 'test-auth-key', ...config }, () => ({ chat: async () => typeof result === 'function' ? result() : result }));
 }
+
+test('Spark providers use the local contract without forwarding domain identifiers', async () => {
+  const { sessionId, ...expected } = transcript;
+  const transport = new SparkTransport({ baseUrl: 'https://spark.example.ts.net:8443', apiKey: 'fixture-key' },
+    async (url, request) => {
+      assert.equal(request.headers.Authorization, 'Bearer fixture-key');
+      assert.equal(request.redirect, 'error');
+      if (url.endsWith('/stt')) {
+        assert.deepEqual(Buffer.from(request.body), input.audio);
+        assert.equal(request.headers['Content-Type'], 'audio/wav');
+        return Response.json({ ...expected, model: 'whisper+sherpa' });
+      }
+      assert.equal(url, 'https://spark.example.ts.net:8443/llm');
+      assert.ok(!request.body.includes(sessionId));
+      const requestBody = JSON.parse(request.body);
+      assert.equal(requestBody.model, 'qc-dialog');
+      assert.equal(requestBody.response_format.json_schema.name, 'quality_control');
+      return Response.json({ ...completion(), model: 'qc-dialog' });
+    });
+  const stt = await new SparkSttProvider(transport, 1000).transcribe(input);
+  assert.deepEqual(stt.transcript, transcript);
+  assert.equal(stt.metadata.provider, 'spark');
+  const result = await new SparkAnalysisProvider(transport, {
+    model: 'qc-dialog', timeoutMs: 1000, maxTranscriptChars: 24000, maxTokens: 3072,
+  }).analyzeDialog(stt.transcript);
+  assert.equal(result.metadata.provider, 'spark');
+  assert.equal(result.metadata.model, 'qc-dialog');
+});
+
+test('Spark transport distinguishes outages from permanent credentials and malformed transcripts', async () => {
+  for (const [status, code] of [[429, 'SPARK_UNAVAILABLE'], [503, 'SPARK_UNAVAILABLE'], [401, 'SPARK_AUTH_ERROR']]) {
+    const transport = new SparkTransport({ baseUrl: 'https://spark.example.ts.net', apiKey: 'fixture-key' },
+      async () => new Response('private response body', { status }));
+    await assert.rejects(new SparkSttProvider(transport, 1000).transcribe(input),
+      (error) => error.code === code && !error.message.includes('private response body'));
+  }
+  const invalid = new SparkTransport({ baseUrl: 'https://spark.example.ts.net', apiKey: 'fixture-key' }, async () =>
+    Response.json({ duration: 12, language: 'ru', model: 'whisper', segments: [{ start: 5, end: 4, speaker: 'speaker_0', text: 'Текст' }] }));
+  await assert.rejects(new SparkSttProvider(invalid, 1000).transcribe(input), { code: 'SPARK_RESPONSE_INVALID' });
+});
+
+test('full local QC accepts no cloud credentials and requires a private HTTPS endpoint', () => {
+  const original = { ...qcConfig };
+  try {
+    Object.assign(qcConfig, { enabled: true, workerEnabled: true, sttProvider: 'spark', llmProvider: 'spark',
+      storageEndpoint: 'http://minio:9000', storageAccessKey: 'access', storageSecretKey: 'secret',
+      sparkApiUrl: 'https://spark.example.ts.net:8443', sparkApiKey: 'x'.repeat(48),
+      sparkHttpProxy: 'http://qc-tailscale:1055', nexaraApiKey: '', gigachatAuthKey: '', leaseMs: 900000 });
+    assert.doesNotThrow(validateQcConfig);
+    qcConfig.sparkApiUrl = 'https://example.com/v1';
+    assert.throws(validateQcConfig, /Tailscale DNS/);
+  } finally { Object.assign(qcConfig, original); }
+});
 
 test('QC Nexara sends verified multipart fields and maps real speaker segments without domain metadata', async () => {
   const raw = { task: 'diarize', text: 'Здравствуйте!', language: 'ru', duration: 3.4, segments: [{ start: 0, end: 2.5, text: 'Здравствуйте!', speaker: 'speaker_0', confidence: 0.8, arbitrary: 'provider-only' }] };

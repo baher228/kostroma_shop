@@ -11,6 +11,7 @@ const { retentionForAnalysis } = require('../dist/quality-control/retention');
 const { MinioQcStorage } = require('../dist/quality-control/storage');
 const { QcError } = require('../dist/quality-control/types');
 const { criterionKeys } = require('../dist/quality-control/analysis');
+const { qcConfig } = require('../dist/quality-control/config');
 
 let db;
 let migrate;
@@ -23,11 +24,11 @@ test('all Russia migrations apply and the existing migration runner is repeatabl
   const first = await db.query('SELECT name FROM schema_migrations ORDER BY name');
   const migrationCount = readdirSync(path.resolve(__dirname, '../migrations')).filter(name => name.endsWith('.sql')).length;
   assert.equal(first.rows.length, migrationCount);
-  assert.equal(first.rows.at(-1).name, '022_seller_regulations.sql');
+  assert.equal(first.rows.at(-1).name, '023_qc_spark_pause.sql');
   await migrate();
   assert.deepEqual((await db.query('SELECT name FROM schema_migrations ORDER BY name')).rows, first.rows);
   const tables = await db.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename LIKE 'qc_%'");
-  assert.equal(tables.rows.length, 9);
+  assert.equal(tables.rows.length, 10);
   assert.ok((await db.query("SELECT id FROM users WHERE role = 'worker'")).rows.length);
 });
 
@@ -315,6 +316,48 @@ test('QC worker retries transient stage errors and records safe terminal errors'
   assert.equal(status.latestJob.attempt, 2);
   await repository.setAudioPinned(manager, session.id, true);
   assert.equal((await repository.setAudioPinned(manager, session.id, false)).retentionClass, 'bad');
+});
+
+test('Spark outage pauses the stage, releases the lease and retains the WAV without consuming attempts', async (t) => {
+  const previousProvider = qcConfig.sttProvider;
+  qcConfig.sttProvider = 'spark';
+  t.after(() => { qcConfig.sttProvider = previousProvider; });
+  const repository = new QualityControlRepository(db);
+  const audio = wav();
+  const storage = { bucket: 'test', async put() {}, async get() { return audio; }, async remove() {} };
+  const session = await repository.createSession(manager, { shopId: 'shop_main', sellerId: workerUser.id,
+    externalSessionId: 'spark-recovery', startedAt: '2026-08-08T10:00:00Z' });
+  const service = new QualityControlService(repository, storage, 1024);
+  const { job } = await service.uploadAudio(manager, session.id, { originalname: 'control.wav',
+    mimetype: 'audio/wav', buffer: audio, size: audio.length });
+  let online = false;
+  const worker = new QualityControlWorker({
+    repository, storage, maxAttempts: 1, retryBaseMs: 1, leaseMs: 60000, pollIntervalMs: 10,
+    analysis: {}, stt: { async transcribe({ sessionId }) {
+      if (!online) throw new QcError('SPARK_UNAVAILABLE', 'Spark is unavailable.', 503, true);
+      return { transcript: { sessionId, language: 'ru', duration: 3,
+        segments: [{ start: 0, end: 2, speaker: 'speaker_0', text: 'Здравствуйте.' }] },
+      metadata: { provider: 'spark', model: 'whisper' } };
+    } },
+  });
+  assert.equal(await worker.runOnce('analysis'), false);
+  assert.equal(await worker.runOnce('transcription'), true);
+  const delayed = await repository.getStatus(manager, session.id);
+  assert.equal(delayed.latestJob.attempt, 0);
+  assert.equal(delayed.latestJob.errorCode, 'SPARK_UNAVAILABLE');
+  await db.query("UPDATE qc_media SET expires_at=NOW()-INTERVAL '1 second' WHERE session_id=$1", [session.id]);
+  assert.equal((await repository.claimExpiredMedia(10)).length, 0);
+  online = true;
+  await db.query('UPDATE qc_processing_jobs SET available_at=NOW() WHERE id=$1', [job.id]);
+  assert.equal(await worker.runOnce('transcription'), false);
+  await db.query("UPDATE qc_spark_pause SET retry_at=NOW() WHERE stage='transcription'");
+  assert.equal(await worker.runOnce('transcription'), true);
+  assert.equal(await worker.runOnce('transcription'), false);
+  assert.equal((await repository.getStatus(manager, session.id)).status, 'analysis_queued');
+  assert.equal((await db.query('SELECT id FROM qc_transcripts WHERE session_id=$1', [session.id])).rows.length, 1);
+  const analysisJob = await repository.claimJob(1, 60_000, 'analysis');
+  assert.equal(analysisJob.sessionId, session.id);
+  assert.equal(await repository.completeUnscoredAnalysis(analysisJob, 'short_or_unreliable'), true);
 });
 
 test('QC exhausted lease keeps failed audio for diagnosis instead of deleting it immediately', async () => {

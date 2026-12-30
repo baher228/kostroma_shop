@@ -97,18 +97,34 @@ const Dashboard = ({ session, onLogout }: { session: Session; onLogout: () => vo
           <p className="eyebrow">Analitika Admin</p>
           <h1>Панель управления</h1>
         </div>
-        <nav className="top-nav">
-          {nav.map((item) => (
-            <button key={item.key} className={section === item.key ? 'active' : ''} onClick={() => setSection(item.key)}>
-              {item.label}
-            </button>
-          ))}
-        </nav>
         <div className="account-box">
           <span className="account-avatar" aria-hidden="true">{session.user.fullName.trim().charAt(0).toUpperCase()}</span>
           <span className="account-name" title={session.user.fullName}>{session.user.fullName}</span>
           <button className="secondary" onClick={onLogout}>Выйти</button>
         </div>
+        <nav className="top-nav" aria-label="Разделы панели">
+          <div className="top-nav-buttons">
+            {nav.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                className={section === item.key ? 'active' : ''}
+                aria-current={section === item.key ? 'page' : undefined}
+                onClick={() => setSection(item.key)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <select
+            className="top-nav-select"
+            aria-label="Текущий раздел"
+            value={section}
+            onChange={(event) => setSection(event.target.value as Section)}
+          >
+            {nav.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
+          </select>
+        </nav>
       </header>
 
       <main className={section === 'products' || section === 'sales' || section === 'inventory' || section === 'markdown' ? 'content stock-content' : 'content'}>

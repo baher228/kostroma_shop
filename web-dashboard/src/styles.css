@@ -134,13 +134,13 @@ label {
   top: 0;
   z-index: 5;
   display: grid;
-  grid-template-columns: 230px minmax(0, 1fr) auto;
-  gap: 24px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  gap: 10px 20px;
   align-items: center;
   border-bottom: 1px solid #d8e0da;
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(12px);
-  padding: 18px clamp(20px, 5vw, 64px);
+  padding: 12px clamp(16px, 3vw, 48px);
 }
 
 .site-header h1,
@@ -164,28 +164,25 @@ label {
 }
 
 .top-nav {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.top-nav-buttons {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  align-items: center;
+  gap: 4px;
 }
 
-.top-nav button {
-  border: 1px solid transparent;
-  background: transparent;
-  color: #34453b;
-  padding: 9px 10px;
-}
-
-.top-nav button.active {
-  border-color: #c7d5cc;
-  background: #edf4ef;
-  color: #1f4f37;
+.top-nav-select {
+  display: none;
 }
 
 .account-box {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   color: #506258;
   font-weight: 700;
 }
@@ -2251,11 +2248,6 @@ td.sticky {
 }
 
 @media (max-width: 980px) {
-  .site-header {
-    grid-template-columns: 1fr;
-  }
-
-  .account-box,
   .page-header {
     align-items: stretch;
     flex-direction: column;
@@ -2398,12 +2390,9 @@ select:focus {
 }
 
 .site-header {
-  grid-template-columns: minmax(190px, 250px) minmax(0, 1fr) auto;
-  gap: 20px;
   border-bottom-color: rgba(184, 198, 189, 0.72);
   background: rgba(255, 255, 255, 0.9);
   box-shadow: var(--shadow-header);
-  padding-block: 14px;
 }
 
 .site-header h1 {
@@ -2416,19 +2405,16 @@ select:focus {
   color: #557565;
 }
 
-.top-nav {
-  align-items: center;
-  gap: 6px;
-}
-
 .top-nav button {
-  min-height: 38px;
-  border-color: transparent;
+  min-height: 36px;
+  border: 1px solid transparent;
   border-radius: 999px;
+  background: transparent;
   color: #37483e;
   font-size: 14px;
   font-weight: 750;
-  padding: 8px 12px;
+  padding: 7px 10px;
+  white-space: nowrap;
 }
 
 .top-nav button:hover:not(:disabled) {
@@ -2449,11 +2435,16 @@ select:focus {
   color: var(--color-text-muted);
 }
 
-.account-box span {
-  max-width: 180px;
+.account-box .account-name {
+  min-width: 0;
+  max-width: 140px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.account-box button {
+  flex-shrink: 0;
 }
 
 .content {
@@ -2973,31 +2964,24 @@ input.manager-table-top-scroll {
   flex-wrap: wrap;
 }
 
-@media (max-width: 1180px) {
-  .site-header {
-    grid-template-columns: 1fr;
-    align-items: stretch;
-  }
-
-  .account-box {
-    justify-content: space-between;
-  }
-}
-
 @media (max-width: 760px) {
   .site-header {
     position: static;
-    padding: 14px 16px;
   }
 
-  .top-nav {
-    overflow-x: auto;
-    flex-wrap: nowrap;
-    padding-bottom: 4px;
+  .top-nav-buttons {
+    display: none;
   }
 
-  .top-nav button {
-    flex: 0 0 auto;
+  .top-nav-select {
+    display: block;
+    min-height: 44px;
+    color: var(--color-primary-hover);
+    font-weight: 750;
+  }
+
+  .site-header h1 {
+    font-size: 18px;
   }
 
   .content,
@@ -3067,34 +3051,9 @@ input.manager-table-top-scroll {
   }
 }
 
-/* Header and task workspace */
-.site-header {
-  grid-template-columns: max-content minmax(0, 1fr) max-content;
-  gap: 28px;
-  padding-block: 12px;
-}
-
-.top-nav {
-  flex-wrap: nowrap;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.top-nav::-webkit-scrollbar {
-  display: none;
-}
-
-.top-nav button {
-  flex: 0 0 auto;
-}
-
-.account-box {
-  gap: 10px;
-}
-
 .account-avatar {
   display: grid;
+  flex: 0 0 auto;
   width: 34px;
   height: 34px;
   place-items: center;
@@ -3106,8 +3065,10 @@ input.manager-table-top-scroll {
   font-weight: 850;
 }
 
-.account-box .account-name {
-  max-width: 140px;
+@media (max-width: 480px) {
+  .account-box .account-name {
+    display: none;
+  }
 }
 
 .tasks-page {
@@ -3943,19 +3904,6 @@ input[type='datetime-local'] {
 }
 
 @media (max-width: 1560px) {
-  .site-header {
-    grid-template-columns: minmax(0, 1fr) max-content;
-  }
-
-  .top-nav {
-    grid-column: 1 / -1;
-    grid-row: 2;
-  }
-
-  .account-box {
-    justify-content: flex-end;
-  }
-
   .task-form-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

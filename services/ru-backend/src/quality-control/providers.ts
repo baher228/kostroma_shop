@@ -241,7 +241,7 @@ segments могут включать проверяемые части одно�
   const response = await complete({
     model: config.model ?? 'GigaChat-3-Pro',
     messages: [{ role: 'system', content: prompt }, { role: 'user', content }],
-    temperature: 0.1,
+    temperature: provider === 'spark' ? 0 : 0.1,
     max_tokens: config.maxTokens ?? 4096,
     response_format: provider === 'gigachat'
       ? { type: 'json_schema', schema, strict: true }

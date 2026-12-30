@@ -76,7 +76,9 @@ async function main() {
     const status = await (await fetch(`${base}/${session.id}/status`)).json();
     assert.equal(status.status, 'completed', JSON.stringify({ status: status.status, code: status.latestJob?.errorCode }));
     const result = await fetch(`${base}/${session.id}/analysis`);
-    assert.equal(result.status, 200);
+    assert.equal(result.status, 200, JSON.stringify({
+      status: status.status, code: status.latestJob?.errorCode, disposition: status.analysisDisposition,
+    }));
     const { analysis } = await result.json();
     assert.equal(analysis.provider, 'spark');
     assert.ok(Number.isFinite(analysis.overallScore));

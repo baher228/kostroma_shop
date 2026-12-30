@@ -93,7 +93,7 @@ class Gateway:
             try:
                 subprocess.run(
                     [str(self.whisper), "-m", str(self.whisper_model), "-f", str(wav), "-l", "ru",
-                     "-ng", "-t", "4", "-oj", "-of", str(prefix), "-ml", "80", "-sow", "-sns"],
+                     "-ng", "-t", "8", "-oj", "-of", str(prefix), "-ml", "80", "-sow", "-sns"],
                     check=True, timeout=300, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 )
                 output = prefix.with_suffix(".json")

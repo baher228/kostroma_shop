@@ -10,6 +10,8 @@ const { QualityControlService } = require('../dist/services/qualityControlServic
 const { QualityControlWorker } = require('../dist/quality-control/worker');
 const { SparkTransport, SparkSttProvider, SparkAnalysisProvider } = require('../dist/quality-control/sparkProvider');
 
+let checkpoint = 'setup';
+
 async function main() {
   const { QC_SPARK_API_URL, QC_SPARK_API_KEY, QC_SPARK_HTTP_PROXY } = process.env;
   const model = process.env.QC_SPARK_LLM_MODEL || 'qwen3-4b-instruct-q4km';
@@ -44,9 +46,11 @@ async function main() {
   });
   const base = `http://127.0.0.1:${server.address().port}/api/quality-control/sessions`;
   try {
+    checkpoint = 'spark-readiness';
     const ready = await transport.json('ready', 12000);
     assert.deepEqual(ready, { stt: 'ready', llm: 'ready', model });
     const startedAt = new Date(Date.now() - 60000).toISOString();
+    checkpoint = 'create-session';
     const created = await fetch(base, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ shopId: 'shop_main', startedAt, endedAt: new Date().toISOString(), externalSessionId: 'qc-control-wav' }),
@@ -55,24 +59,30 @@ async function main() {
     const { session } = await created.json();
     const form = new FormData();
     form.set('file', new Blob([await readFile(process.argv[2])], { type: 'audio/wav' }), 'control.wav');
+    checkpoint = 'upload-audio';
     assert.equal((await fetch(`${base}/${session.id}/audio`, { method: 'POST', body: form })).status, 202);
+    checkpoint = 'transcription';
+    const sttStarted = performance.now();
     assert.equal(await worker.runOnce('transcription'), true);
     const transcript = await (await fetch(`${base}/${session.id}/transcript`)).json();
     const { segments } = transcript.transcript;
     assert.ok(new Set(segments.map(segment => segment.speaker).filter(speaker => speaker !== 'unknown')).size >= 2);
     assert.ok(segments.every(segment => segment.start < segment.end));
     console.log(JSON.stringify({ stt: 'completed', speakers: new Set(segments.map(segment => segment.speaker)).size,
-      segments: segments.length }));
+      segments: segments.length, elapsedMs: Math.round(performance.now() - sttStarted) }));
+    const llmStarted = performance.now();
+    checkpoint = 'analysis';
     assert.equal(await worker.runOnce('analysis'), true);
     const status = await (await fetch(`${base}/${session.id}/status`)).json();
     assert.equal(status.status, 'completed', JSON.stringify({ status: status.status, code: status.latestJob?.errorCode }));
     const result = await fetch(`${base}/${session.id}/analysis`);
     assert.equal(result.status, 200);
-    const analysis = await result.json();
+    const { analysis } = await result.json();
     assert.equal(analysis.provider, 'spark');
     assert.ok(Number.isFinite(analysis.overallScore));
     console.log(JSON.stringify({ status: status.status, speakers: new Set(segments.map(segment => segment.speaker)).size,
-      segments: segments.length, provider: analysis.provider, model: analysis.model, score: analysis.overallScore }));
+      segments: segments.length, provider: analysis.provider, model: analysis.model, score: analysis.overallScore,
+      llmMs: Math.round(performance.now() - llmStarted) }));
   } finally {
     await new Promise(resolve => server.close(resolve));
     await db.close();
@@ -80,6 +90,6 @@ async function main() {
 }
 
 void main().then(() => process.exit(0), (error) => {
-  console.error(error.message);
+  console.error(JSON.stringify({ checkpoint, error: error.message, code: error.cause?.code ?? error.code }));
   process.exit(1);
 });

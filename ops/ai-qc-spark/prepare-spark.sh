@@ -21,7 +21,7 @@ if [[ ! -s "$config/spark.env" ]]; then
     printf 'QC_LLM_UPSTREAM_API_KEY=%s\n' "$(cat "$config/upstream.key")"
     printf 'QC_LLM_MODEL=qwen3-4b-instruct-q4km\nQC_INFERENCE_JOBS=2\nQC_LLM_SLOTS=1\n'
     printf 'QC_WHISPER_BIN=%s/whisper-build/bin/whisper-cli\n' "$state"
-    printf 'QC_WHISPER_MODEL=%s/models/ggml-large-v3-turbo.bin\n' "$state"
+    printf 'QC_WHISPER_MODEL=%s/models/ggml-large-v3-turbo-q5_0.bin\n' "$state"
     printf 'QC_SEGMENTATION_MODEL=%s/models/speaker-segmentation.onnx\n' "$state"
     printf 'QC_EMBEDDING_MODEL=%s/models/speaker-embedding.onnx\n' "$state"
   } > "$config/spark.env"
@@ -44,8 +44,8 @@ fetch_model() {
 }
 
 cd "$state/models"
-fetch_model https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin \
-  ggml-large-v3-turbo.bin 1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69
+fetch_model https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin \
+  ggml-large-v3-turbo-q5_0.bin 394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2
 fetch_model https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf \
   Qwen3-4B-Instruct-2507-Q4_K_M.gguf 3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597
 fetch_model https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx \

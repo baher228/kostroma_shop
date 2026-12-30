@@ -4,7 +4,7 @@ import { rootCertificates } from 'node:tls';
 import GigaChat, { type GigaChatClientConfig } from 'gigachat';
 import { z } from 'zod';
 import { ANALYSIS_SCHEMA_VERSION, SCORECARD_VERSION, dialogAnalysisJsonSchema, evidencedAnalysisJsonSchema, validateAnalysis, validateEvidencedAnalysis } from './analysis';
-import { DIALOG_ANALYSIS_PROMPT, PROMPT_VERSION } from './prompts/dialog-analysis';
+import { DIALOG_ANALYSIS_PROMPT, PROMPT_VERSION, SPARK_DIALOG_ANALYSIS_PROMPT } from './prompts/dialog-analysis';
 import { QcError, type AnalysisResult, type DialogContext, type DialogNeighbor, type DialogTranscript, type LlmAnalysisProvider, type SttProvider, type SttResult, type TranscriptSegment } from './types';
 
 export type NexaraConfig = { apiKey?: string; baseUrl?: string; model?: string; language?: string; timeoutMs?: number; diarization?: boolean; maxResponseBytes?: number };
@@ -231,11 +231,8 @@ export async function analyzeStructuredDialog(
   const started = Date.now();
   const code = provider.toUpperCase();
   const schema = config.requireClaimEvidence ? evidencedAnalysisJsonSchema : dialogAnalysisJsonSchema;
-  const formatHint = provider === 'spark'
-    ? '\nПиши компактно. Описание границ, резюме и комментарии к каждому критерию — по одному короткому предложению. ' +
-      'В каждом списке не более двух пунктов. Для каждого подтверждённого признака достаточно одной точной цитаты.'
-    : '';
-  const prompt = config.requireClaimEvidence ? `${DIALOG_ANALYSIS_PROMPT}
+  const prompt = provider === 'spark' ? SPARK_DIALOG_ANALYSIS_PROMPT
+    : config.requireClaimEvidence ? `${DIALOG_ANALYSIS_PROMPT}
 segments могут включать проверяемые части одного разговора. Префикс говорящего указывает файл, а не его роль.
 Если в segments несколько разных клиентов или нет подтверждённого разговора продавца с клиентом, выставь границы unknown и критерии not_applicable.
 Для каждого истинного флага dialog приведи дословное подтверждение из segments в одноимённом массиве claimEvidence.
@@ -243,7 +240,7 @@ segments могут включать проверяемые части одно�
     : DIALOG_ANALYSIS_PROMPT;
   const response = await complete({
     model: config.model ?? 'GigaChat-3-Pro',
-    messages: [{ role: 'system', content: prompt + formatHint }, { role: 'user', content }],
+    messages: [{ role: 'system', content: prompt }, { role: 'user', content }],
     temperature: 0.1,
     max_tokens: config.maxTokens ?? 4096,
     response_format: provider === 'gigachat'

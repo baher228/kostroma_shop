@@ -1,0 +1,10 @@
+services:
+  backend-ru:
+    networks:
+      - default
+      - qc-tailnet
+
+networks:
+  qc-tailnet:
+    name: analitika-qc-tailnet
+    external: true

@@ -1,0 +1,26 @@
+[Unit]
+Description=Local inference gateway for AI QC
+Wants=analitika-qc-llm.service
+After=analitika-qc-llm.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/analitika-qc
+EnvironmentFile=%h/.config/analitika-qc/spark.env
+Environment=TMPDIR=%t/analitika-qc-audio
+RuntimeDirectory=analitika-qc-audio
+RuntimeDirectoryMode=0700
+ExecStart=%h/.local/share/analitika-qc/venv/bin/python %h/.local/share/analitika-qc/gateway.py
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+Nice=10
+CPUQuota=800%
+CPUAffinity=10-19
+MemoryHigh=8G
+MemoryMax=12G
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

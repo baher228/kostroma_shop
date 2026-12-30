@@ -4,7 +4,7 @@ import { rootCertificates } from 'node:tls';
 import GigaChat, { type GigaChatClientConfig } from 'gigachat';
 import { z } from 'zod';
 import { ANALYSIS_SCHEMA_VERSION, SCORECARD_VERSION, dialogAnalysisJsonSchema, evidencedAnalysisJsonSchema, validateAnalysis, validateEvidencedAnalysis } from './analysis';
-import { DIALOG_ANALYSIS_PROMPT, PROMPT_VERSION } from './prompts/dialog-analysis';
+import { DIALOG_ANALYSIS_PROMPT, PROMPT_VERSION, SPARK_DIALOG_ANALYSIS_PROMPT } from './prompts/dialog-analysis';
 import { QcError, type AnalysisResult, type DialogContext, type DialogNeighbor, type DialogTranscript, type LlmAnalysisProvider, type SttProvider, type SttResult, type TranscriptSegment } from './types';
 
 export type NexaraConfig = { apiKey?: string; baseUrl?: string; model?: string; language?: string; timeoutMs?: number; diarization?: boolean; maxResponseBytes?: number };
@@ -74,8 +74,8 @@ export function mapNexaraTranscript(value: unknown, sessionId: string, fallbackD
   return { sessionId, language: raw.language ?? null, duration: raw.duration ?? fallbackDuration, segments };
 }
 
-async function boundedJson(response: Response, limit: number): Promise<unknown> {
-  if (!response.body) throw new QcError('NEXARA_RESPONSE_INVALID', 'The transcription provider returned an empty response.', 502, true);
+export async function boundedJson(response: Response, limit: number, provider = 'NEXARA'): Promise<unknown> {
+  if (!response.body) throw new QcError(`${provider}_RESPONSE_INVALID`, 'The AI provider returned an empty response.', 502, true);
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -86,13 +86,13 @@ async function boundedJson(response: Response, limit: number): Promise<unknown> 
       size += result.value.length;
       if (size > limit) {
         await reader.cancel();
-        throw new QcError('NEXARA_RESPONSE_TOO_LARGE', 'The transcription provider response exceeded the configured limit.', 502);
+        throw new QcError(`${provider}_RESPONSE_TOO_LARGE`, 'The AI provider response exceeded the configured limit.', 502);
       }
       chunks.push(result.value);
     }
   } finally { reader.releaseLock(); }
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
-  catch { throw new QcError('NEXARA_RESPONSE_INVALID', 'The transcription provider returned invalid JSON.', 502, true); }
+  catch { throw new QcError(`${provider}_RESPONSE_INVALID`, 'The AI provider returned invalid JSON.', 502, true); }
 }
 
 export class NexaraSttProvider implements SttProvider {
@@ -129,7 +129,7 @@ export class NexaraSttProvider implements SttProvider {
   }
 }
 
-const gigachatResponseSchema = z.object({
+const chatResponseSchema = z.object({
   model: z.string().optional(),
   choices: z.array(z.object({
     finish_reason: z.string(),
@@ -137,6 +137,18 @@ const gigachatResponseSchema = z.object({
   })).min(1),
   usage: z.object({ prompt_tokens: z.number().nonnegative().optional(), completion_tokens: z.number().nonnegative().optional(), total_tokens: z.number().nonnegative().optional() }).optional(),
 });
+
+// Keep the runtime grammar small. Length validation and evidence verification
+// still run on the server against the scorecard schema.
+function sparkOutputSchema(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sparkOutputSchema);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).flatMap(([key, member]) => {
+    if (key === '$schema' || key === 'minLength' || key === 'maxLength') return [];
+    if (key === 'maxItems' && typeof member === 'number') return [[key, Math.min(member, 2)]];
+    return [[key, sparkOutputSchema(member)]];
+  }));
+}
 
 export class GigaChatAnalysisProvider implements LlmAnalysisProvider {
   private client?: GigaChatClient;
@@ -167,72 +179,90 @@ export class GigaChatAnalysisProvider implements LlmAnalysisProvider {
   }
 
   async analyzeDialog(transcript: DialogTranscript, context?: DialogContext): Promise<AnalysisResult> {
-    // Deliberately construct the outbound projection; sessionId and any future
-    // database/storage fields on the domain object cannot cross this boundary.
-    const dialog = { language: transcript.language, segments: transcript.segments.map(({ speaker, text }, segmentIndex) => ({ segmentIndex, speaker, text })) };
-    const maxChars = this.config.maxTranscriptChars ?? 100000;
-    const mainContent = JSON.stringify(dialog);
-    const neighborBudget = Math.min(6000, Math.max(0, Math.floor((maxChars - mainContent.length - 200) / 2)));
-    const projectNeighbor = (neighbor: DialogNeighbor | null, tail: boolean) => {
-      if (!neighbor || neighborBudget < 200) return null;
-      const segments = [];
-      const source = tail ? [...neighbor.segments].reverse() : neighbor.segments;
-      let used = 100;
-      for (const segment of source.slice(0, 30)) {
-        const entry = { speaker: segment.speaker, text: segment.text };
-        const size = JSON.stringify(entry).length + 1;
-        if (used + size > neighborBudget) {
-          // Plain-text STT may put the entire recording in one segment. Keep
-          // its relevant edge instead of dropping an otherwise ready neighbor.
-          // Six serialized characters per UTF-16 unit covers JSON escaping.
-          const chars = Math.floor((neighborBudget - used - JSON.stringify({ ...entry, text: '' }).length - 1) / 6);
-          if (chars > 0) segments.push({ ...entry, text: tail ? entry.text.slice(-chars) : entry.text.slice(0, chars) });
-          break;
-        }
-        segments.push(entry); used += size;
-      }
-      if (!segments.length) return null;
-      if (tail) segments.reverse();
-      return { language: neighbor.language, gapSeconds: neighbor.gapSeconds, segments };
-    };
-    const projectedContext = context && maxChars - mainContent.length >= 60
-      ? { previous: projectNeighbor(context.previous, true), next: projectNeighbor(context.next, false) } : undefined;
-    const content = JSON.stringify({ ...dialog, ...(projectedContext ? { context: projectedContext } : {}) });
-    if (!transcript.segments.some((segment) => segment.text.trim())) throw new QcError('ANALYSIS_EMPTY_TRANSCRIPT', 'An empty transcript cannot be analyzed.', 422);
-    if (content.length > maxChars) throw new QcError('ANALYSIS_INPUT_TOO_LARGE', 'The transcript exceeds the configured model input limit.', 422);
-    const started = Date.now();
     try {
-      const response = await this.getClient().chat({
-        model: this.config.model ?? 'GigaChat-3-Pro',
-        messages: [{ role: 'system', content: this.config.requireClaimEvidence ? `${DIALOG_ANALYSIS_PROMPT}
+      return await analyzeStructuredDialog(this.config, 'gigachat', transcript, context,
+        (payload) => this.getClient().chat(payload));
+    } catch (error) {
+      throw safeProviderError(error, 'GIGACHAT');
+    }
+  }
+}
+
+export async function analyzeStructuredDialog(
+  config: Pick<GigaChatConfig, 'model' | 'maxTranscriptChars' | 'maxTokens' | 'requireClaimEvidence'>,
+  provider: 'gigachat' | 'spark',
+  transcript: DialogTranscript,
+  context: DialogContext | undefined,
+  complete: (payload: Record<string, unknown>) => Promise<unknown>,
+): Promise<AnalysisResult> {
+  // Deliberately construct the outbound projection; sessionId and any future
+  // database/storage fields on the domain object cannot cross this boundary.
+  const dialog = { language: transcript.language, segments: transcript.segments.map(({ speaker, text }, segmentIndex) => ({ segmentIndex, speaker, text })) };
+  const maxChars = config.maxTranscriptChars ?? 100000;
+  const mainContent = JSON.stringify(dialog);
+  const neighborBudget = Math.min(6000, Math.max(0, Math.floor((maxChars - mainContent.length - 200) / 2)));
+  const projectNeighbor = (neighbor: DialogNeighbor | null, tail: boolean) => {
+    if (!neighbor || neighborBudget < 200) return null;
+    const segments = [];
+    const source = tail ? [...neighbor.segments].reverse() : neighbor.segments;
+    let used = 100;
+    for (const segment of source.slice(0, 30)) {
+      const entry = { speaker: segment.speaker, text: segment.text };
+      const size = JSON.stringify(entry).length + 1;
+      if (used + size > neighborBudget) {
+        // Plain-text STT may put the entire recording in one segment. Keep
+        // its relevant edge instead of dropping an otherwise ready neighbor.
+        // Six serialized characters per UTF-16 unit covers JSON escaping.
+        const chars = Math.floor((neighborBudget - used - JSON.stringify({ ...entry, text: '' }).length - 1) / 6);
+        if (chars > 0) segments.push({ ...entry, text: tail ? entry.text.slice(-chars) : entry.text.slice(0, chars) });
+        break;
+      }
+      segments.push(entry); used += size;
+    }
+    if (!segments.length) return null;
+    if (tail) segments.reverse();
+    return { language: neighbor.language, gapSeconds: neighbor.gapSeconds, segments };
+  };
+  const projectedContext = context && maxChars - mainContent.length >= 60
+    ? { previous: projectNeighbor(context.previous, true), next: projectNeighbor(context.next, false) } : undefined;
+  const content = JSON.stringify({ ...dialog, ...(projectedContext ? { context: projectedContext } : {}) });
+  if (!transcript.segments.some((segment) => segment.text.trim())) throw new QcError('ANALYSIS_EMPTY_TRANSCRIPT', 'An empty transcript cannot be analyzed.', 422);
+  if (content.length > maxChars) throw new QcError('ANALYSIS_INPUT_TOO_LARGE', 'The transcript exceeds the configured model input limit.', 422);
+  const started = Date.now();
+  const code = provider.toUpperCase();
+  const schema = config.requireClaimEvidence ? evidencedAnalysisJsonSchema : dialogAnalysisJsonSchema;
+  const prompt = provider === 'spark' ? SPARK_DIALOG_ANALYSIS_PROMPT
+    : config.requireClaimEvidence ? `${DIALOG_ANALYSIS_PROMPT}
 segments могут включать проверяемые части одного разговора. Префикс говорящего указывает файл, а не его роль.
 Если в segments несколько разных клиентов или нет подтверждённого разговора продавца с клиентом, выставь границы unknown и критерии not_applicable.
 Для каждого истинного флага dialog приведи дословное подтверждение из segments в одноимённом массиве claimEvidence.
 При отсутствии прямого подтверждения верни false и пустой массив. Оцени только один разговор, контекст не служит доказательством.`
-          : DIALOG_ANALYSIS_PROMPT }, { role: 'user', content }],
-        temperature: 0.1,
-        max_tokens: this.config.maxTokens ?? 4096,
-        // Official v1 contract uses schema directly, not OpenAI's json_schema envelope.
-        // https://developers.sber.ru/docs/ru/gigachat/guides/structured-output
-        response_format: { type: 'json_schema', schema: this.config.requireClaimEvidence ? evidencedAnalysisJsonSchema : dialogAnalysisJsonSchema, strict: true },
-      });
-      const parsed = gigachatResponseSchema.safeParse(response);
-      if (!parsed.success) throw new QcError('GIGACHAT_RESPONSE_INVALID', 'GigaChat returned an invalid response.', 502, true);
-      const choice = parsed.data.choices[0];
-      if (choice.finish_reason !== 'stop') throw new QcError('GIGACHAT_RESPONSE_INCOMPLETE', 'GigaChat did not finish a complete structured analysis.', 502, true);
-      let data: unknown;
-      try { data = JSON.parse(choice.message.content); }
-      catch { throw new QcError('GIGACHAT_JSON_INVALID', 'GigaChat returned invalid structured JSON.', 502, true); }
-      const currentContext = projectedContext ?? { previous: null, next: null };
-      const result = this.config.requireClaimEvidence ? validateEvidencedAnalysis(data, transcript, currentContext)
-        : { analysis: validateAnalysis(data, transcript, currentContext) };
-      const usage = parsed.data.usage;
-      return {
-        ...result,
-        metadata: { provider: 'gigachat', model: parsed.data.model ?? this.config.model ?? 'GigaChat-3-Pro', latencyMs: Date.now() - started,
-          inputTokens: usage?.prompt_tokens, outputTokens: usage?.completion_tokens, totalTokens: usage?.total_tokens },
-        promptVersion: this.config.requireClaimEvidence ? '1.3' : PROMPT_VERSION, scorecardVersion: SCORECARD_VERSION, schemaVersion: ANALYSIS_SCHEMA_VERSION,
-      };
-    } catch (error) { throw safeProviderError(error, 'GIGACHAT'); }
-  }
+    : DIALOG_ANALYSIS_PROMPT;
+  const response = await complete({
+    model: config.model ?? 'GigaChat-3-Pro',
+    messages: [{ role: 'system', content: prompt }, { role: 'user', content }],
+    temperature: provider === 'spark' ? 0 : 0.1,
+    max_tokens: config.maxTokens ?? 4096,
+    response_format: provider === 'gigachat'
+      ? { type: 'json_schema', schema, strict: true }
+      : { type: 'json_schema', json_schema: { name: 'quality_control', schema: sparkOutputSchema(schema), strict: true } },
+  });
+  const parsed = chatResponseSchema.safeParse(response);
+  if (!parsed.success) throw new QcError(`${code}_RESPONSE_INVALID`, 'The analysis provider returned an invalid response.', 502, true);
+  const choice = parsed.data.choices[0];
+  if (choice.finish_reason !== 'stop') throw new QcError(`${code}_RESPONSE_INCOMPLETE`, 'The analysis provider did not finish a complete structured analysis.', 502, true);
+  let data: unknown;
+  try { data = JSON.parse(choice.message.content); }
+  catch { throw new QcError(`${code}_JSON_INVALID`, 'The analysis provider returned invalid structured JSON.', 502, true); }
+  const currentContext = projectedContext ?? { previous: null, next: null };
+  const result = config.requireClaimEvidence ? validateEvidencedAnalysis(data, transcript, currentContext)
+    : { analysis: validateAnalysis(data, transcript, currentContext) };
+  const usage = parsed.data.usage;
+  return {
+    ...result,
+    metadata: { provider, model: parsed.data.model ?? config.model ?? 'GigaChat-3-Pro', latencyMs: Date.now() - started,
+      inputTokens: usage?.prompt_tokens, outputTokens: usage?.completion_tokens, totalTokens: usage?.total_tokens },
+    promptVersion: provider === 'spark' ? '1.3-spark.1' : config.requireClaimEvidence ? '1.3' : PROMPT_VERSION,
+    scorecardVersion: SCORECARD_VERSION, schemaVersion: ANALYSIS_SCHEMA_VERSION,
+  };
 }

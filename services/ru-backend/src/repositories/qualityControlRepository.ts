@@ -280,12 +280,26 @@ export class QualityControlRepository {
   }
 
   async deferAnalysisForContext(job: QcJob, delayMs: number): Promise<boolean> {
+    if (job.stage !== 'analysis') return false;
+    return this.deferJob(job, delayMs);
+  }
+
+  async deferJob(job: QcJob, delayMs: number, error?: QcError): Promise<boolean> {
     return this.transaction(async client => {
       if (!await this.ownedJob(client, job)) return false;
       await client.query(`UPDATE qc_processing_jobs SET status='queued',attempt=GREATEST(0,attempt-1),
+        error_code=COALESCE($3,error_code),error_message=COALESCE($4,error_message),
         available_at=NOW()+($2 * INTERVAL '1 millisecond'),lease_token=NULL,lease_expires_at=NULL,updated_at=NOW()
-        WHERE id=$1`, [job.id, delayMs]);
-      await client.query("UPDATE qc_sessions SET status='analysis_queued',updated_at=NOW() WHERE id=$1", [job.sessionId]);
+        WHERE id=$1`, [job.id, delayMs, error?.code ?? null, error?.message ?? null]);
+      await client.query('UPDATE qc_sessions SET status=$2,updated_at=NOW() WHERE id=$1',
+        [job.sessionId, job.stage === 'transcription' ? 'queued' : 'analysis_queued']);
+      if (error?.code === 'SPARK_UNAVAILABLE') {
+        await client.query(`UPDATE qc_spark_pause SET retry_at=NOW()+($2 * INTERVAL '1 millisecond'),probe_job_id=NULL
+          WHERE stage=$1`, [job.stage, delayMs]);
+      } else {
+        await client.query(`UPDATE qc_spark_pause SET retry_at=NOW()+($2 * INTERVAL '1 millisecond'),probe_job_id=NULL
+          WHERE probe_job_id=$1`, [job.id, delayMs]);
+      }
       return true;
     });
   }
@@ -330,11 +344,12 @@ export class QualityControlRepository {
     return mapMedia(result.rows[0]);
   }
 
-  async claimJob(maxAttempts: number, leaseMs: number): Promise<QcJob | null> {
+  async claimJob(maxAttempts: number, leaseMs: number, stage?: QcJob['stage']): Promise<QcJob | null> {
     return this.transaction(async client => {
       const exhausted = await client.query(`UPDATE qc_processing_jobs SET status='failed',error_code='PROCESSING_LEASE_EXPIRED',
         error_message='Processing lease expired after the last attempt.',lease_token=NULL,lease_expires_at=NULL,completed_at=NOW(),updated_at=NOW()
-        WHERE status='running' AND lease_expires_at<NOW() AND attempt >= $1 RETURNING session_id,stage`, [maxAttempts]);
+        WHERE status='running' AND lease_expires_at<NOW() AND attempt >= $1
+          AND ($2::text IS NULL OR stage=$2) RETURNING session_id,stage`, [maxAttempts, stage ?? null]);
       for (const r of exhausted.rows) {
         await client.query('UPDATE qc_sessions SET status=$2,updated_at=NOW() WHERE id=$1', [r.session_id, `${r.stage}_failed`]);
         await client.query(`UPDATE qc_media SET retention_class='bad',retention_reason='Failed processing retained for diagnosis.',
@@ -342,22 +357,38 @@ export class QualityControlRepository {
           WHERE session_id=$1 AND type='audio' AND pinned_at IS NULL AND deleted_at IS NULL`,
         [r.session_id, qcConfig.retentionBadHours * 60 * 60 * 1000]);
       }
-      const pause = (await client.query(`SELECT paused_at,retry_at<=NOW() AS probe_due
-        FROM qc_nexara_pause WHERE singleton FOR UPDATE`)).rows[0];
+      const pause = qcConfig.sttProvider === 'nexara' && stage !== 'analysis'
+        ? (await client.query(`SELECT paused_at,retry_at<=NOW() AS probe_due
+          FROM qc_nexara_pause WHERE singleton FOR UPDATE`)).rows[0]
+        : null;
+      const sparkStages = [
+        ...(qcConfig.sttProvider === 'spark' && stage !== 'analysis' ? ['transcription'] : []),
+        ...(qcConfig.llmProvider === 'spark' && stage !== 'transcription' ? ['analysis'] : []),
+      ];
+      const sparkPauses = sparkStages.length ? (await client.query(
+        `SELECT stage,retry_at,retry_at>NOW() AS blocked FROM qc_spark_pause
+         WHERE stage=ANY($1::text[]) ORDER BY stage FOR UPDATE`, [sparkStages])).rows : [];
       const result = await client.query(`SELECT j.* FROM qc_processing_jobs j
         WHERE ((j.status='queued' AND j.available_at<=NOW())
           OR (j.status='running' AND j.lease_expires_at<NOW() AND j.attempt<$1))
           AND (j.stage<>'transcription' OR $2::boolean)
+          AND ($3::text IS NULL OR j.stage=$3)
+          AND NOT (j.stage=ANY($4::text[]))
         ORDER BY j.available_at,j.created_at,j.id FOR UPDATE OF j SKIP LOCKED LIMIT 1`,
-      [maxAttempts, !pause.paused_at || pause.probe_due]);
+      [maxAttempts, !pause?.paused_at || pause.probe_due, stage ?? null,
+        sparkPauses.filter(row => row.blocked).map(row => row.stage)]);
       if (!result.rows[0]) return null;
       const r = result.rows[0];
       const token = randomUUID();
       const updated = await client.query(`UPDATE qc_processing_jobs SET status='running',attempt=attempt+1,
         lease_token=$2,lease_expires_at=NOW()+($3 * INTERVAL '1 millisecond'),started_at=NOW(),updated_at=NOW() WHERE id=$1 RETURNING *`, [r.id, token, leaseMs]);
-      if (pause.paused_at && r.stage === 'transcription') {
+      if (pause?.paused_at && r.stage === 'transcription') {
         await client.query(`UPDATE qc_nexara_pause SET retry_at=NOW()+($2 * INTERVAL '1 millisecond'),probe_job_id=$1
           WHERE singleton`, [r.id, leaseMs]);
+      }
+      if (sparkPauses.some(row => row.stage === r.stage && row.retry_at !== null)) {
+        await client.query(`UPDATE qc_spark_pause SET retry_at=NOW()+($3 * INTERVAL '1 millisecond'),probe_job_id=$2
+          WHERE stage=$1`, [r.stage, r.id, leaseMs]);
       }
       await client.query('UPDATE qc_sessions SET status=$2,updated_at=NOW() WHERE id=$1', [r.session_id, r.stage === 'transcription' ? 'transcribing' : 'analyzing']);
       return mapJob(updated.rows[0]);
@@ -368,6 +399,10 @@ export class QualityControlRepository {
     const result = await client.query(`SELECT id FROM qc_processing_jobs
       WHERE id=$1 AND status='running' AND lease_token=$2 AND lease_expires_at>NOW() FOR UPDATE`, [job.id, job.leaseToken]);
     return result.rows.length > 0;
+  }
+
+  private async clearSparkProbe(client: Queryable, job: QcJob) {
+    await client.query('UPDATE qc_spark_pause SET retry_at=NULL,probe_job_id=NULL WHERE probe_job_id=$1', [job.id]);
   }
 
   async deferTranscriptionForBalance(job: QcJob, cooldownMs: number): Promise<boolean> {
@@ -399,6 +434,7 @@ export class QualityControlRepository {
       }
       await client.query("UPDATE qc_processing_jobs SET status='completed',lease_token=NULL,lease_expires_at=NULL,error_code=NULL,error_message=NULL,completed_at=NOW(),updated_at=NOW() WHERE id=$1", [job.id]);
       await client.query('UPDATE qc_nexara_pause SET paused_at=NULL,retry_at=NULL,probe_job_id=NULL WHERE probe_job_id=$1', [job.id]);
+      await this.clearSparkProbe(client, job);
       await this.insertJob(client, job.sessionId, 'analysis', transcriptId, `analysis:${transcriptId}`);
       return true;
     });
@@ -411,6 +447,7 @@ export class QualityControlRepository {
         error_code='QC_INSUFFICIENT_DATA',error_message=$2,completed_at=NOW(),updated_at=NOW() WHERE id=$1`, [job.id, reason]);
       await client.query(`UPDATE qc_sessions SET status='completed',analysis_disposition='insufficient_data',updated_at=NOW()
         WHERE id=$1`, [job.sessionId]);
+      await this.clearSparkProbe(client, job);
       await client.query(`UPDATE qc_media SET retention_class='standard',retention_reason='Analysis has insufficient data.',
         expires_at=GREATEST(expires_at,NOW()+($2 * INTERVAL '1 hour'))
         WHERE session_id=$1 AND type='audio' AND pinned_at IS NULL AND deleted_at IS NULL`, [job.sessionId, qcConfig.retentionStandardHours]);
@@ -471,6 +508,7 @@ export class QualityControlRepository {
           VALUES($1,$2,$3,$4,$5,$6,$7)`, [id('qcc'), analysisId, key, criterion.score, criterion.maxScore, criterion.status, criterion.comment]);
       }
       await client.query("UPDATE qc_processing_jobs SET status='completed',lease_token=NULL,lease_expires_at=NULL,error_code=NULL,error_message=NULL,completed_at=NOW(),updated_at=NOW() WHERE id=$1", [job.id]);
+      await this.clearSparkProbe(client, job);
       await client.query("UPDATE qc_sessions SET status='completed',analysis_disposition='scored',updated_at=NOW() WHERE id=$1", [job.sessionId]);
       await client.query(`UPDATE qc_media SET retention_class=$2,retention_reason=$3,
         expires_at=NOW()+($4 * INTERVAL '1 millisecond')
@@ -485,6 +523,7 @@ export class QualityControlRepository {
       if (!await this.ownedJob(client, job)) return false;
       const retry = error.retryable && job.attempt < maxAttempts;
       const backoff = Math.min(retryBaseMs * 2 ** (job.attempt - 1), 300_000);
+      await this.clearSparkProbe(client, job);
       if (job.stage === 'transcription') {
         // An empty recognition response still proves that the provider accepted the audio.
         await client.query(`UPDATE qc_nexara_pause SET probe_job_id=NULL,

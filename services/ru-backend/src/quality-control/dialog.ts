@@ -1,4 +1,5 @@
 import type { AnalysisResult, DialogTranscript } from './types';
+import { calculateOverallScore, criterionKeys } from './analysis';
 
 export type DialogPiece = { transcriptId: string; startedAt: string; transcript: DialogTranscript };
 export type DialogSource = { sessionId: string; segmentIndex: number; start: number | null; end: number | null };
@@ -43,4 +44,19 @@ export function isScorableDialog(result: AnalysisResult): boolean {
     Object.values(quality.criteria).some(criterion => criterion.status !== 'not_applicable') &&
     (dialog.saleIntentDetected || dialog.purchaseCompleted ||
       ((dialog.hasComplaint || dialog.hasConflict) && [...problems, ...violations].some(finding => finding.evidence.length > 0)));
+}
+
+export function scoreObservableFragment(result: AnalysisResult): AnalysisResult | null {
+  if (!result.fragmentEvidence) return null;
+  const criteria = { ...result.analysis.quality.criteria };
+  for (const key of criterionKeys) {
+    if (key !== 'scriptCompliance' && result.fragmentEvidence.criteria[key] && criteria[key].status !== 'not_applicable') {
+      criteria[key] = { ...criteria[key] };
+    } else {
+      criteria[key] = { score: 0, maxScore: 10, status: 'not_applicable', comment: 'В этом фрагменте нет подтверждённой реплики для оценки критерия.' };
+    }
+  }
+  if (Object.values(criteria).every(criterion => criterion.status === 'not_applicable')) return null;
+  return { ...result, scoreScope: 'fragment', analysis: { ...result.analysis,
+    quality: { criteria, overallScore: calculateOverallScore(criteria) } } };
 }

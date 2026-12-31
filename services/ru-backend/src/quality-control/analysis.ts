@@ -66,6 +66,15 @@ const claimEvidenceSchema = z.strictObject(Object.fromEntries(claimKeys.map(key 
   Record<keyof DialogAnalysis['dialog'], z.ZodArray<typeof evidenceSchema>>);
 const evidencedAnalysisSchema = dialogAnalysisSchema.extend({ claimEvidence: claimEvidenceSchema });
 export const evidencedAnalysisJsonSchema = z.toJSONSchema(evidencedAnalysisSchema, { target: 'draft-7' });
+const sparkAnalysisSchema = evidencedAnalysisSchema.extend({
+  fragmentEvidence: z.strictObject({
+    customer: z.array(evidenceSchema).max(1),
+    seller: z.array(evidenceSchema).max(1),
+    criteria: z.strictObject(Object.fromEntries(criterionKeys.map(key => [key, z.array(evidenceSchema).max(1)])) as
+      Record<(typeof criterionKeys)[number], z.ZodArray<typeof evidenceSchema>>),
+  }),
+});
+export const sparkAnalysisJsonSchema = z.toJSONSchema(sparkAnalysisSchema, { target: 'draft-7' });
 export const DEFAULT_QUALITY_THRESHOLDS: Readonly<{ good: number; neutral: number }> = Object.freeze({ good: 80, neutral: 60 });
 
 export function classifyQuality(score: number, thresholds = DEFAULT_QUALITY_THRESHOLDS): QualityClass {
@@ -131,6 +140,31 @@ export function validateEvidencedAnalysis(value: unknown, transcript: DialogTran
     })).filter(finding => finding.evidence.length > 0);
   }
   return { analysis: validateAnalysis(analysis, transcript, context, true), claimEvidence };
+}
+
+export function validateSparkAnalysis(value: unknown, transcript: DialogTranscript, context: DialogContext) {
+  const parsed = sparkAnalysisSchema.safeParse(value);
+  if (!parsed.success) throw new QcError('ANALYSIS_SCHEMA_INVALID', 'The analysis did not match the required response schema.', 502, true);
+  const { fragmentEvidence, ...base } = parsed.data;
+  const result = validateEvidencedAnalysis(base, transcript, context);
+  const [customer] = fragmentEvidence.customer;
+  const [seller] = fragmentEvidence.seller;
+  if (!customer || !seller || !hasEvidence(customer, transcript) || !hasEvidence(seller, transcript)) return result;
+
+  const customerSpeaker = transcript.segments[customer.segmentIndex].speaker;
+  const sellerSpeaker = transcript.segments[seller.segmentIndex].speaker;
+  // A speaker number in a neighboring recording is a different diarization label space.
+  const anchorSpeaker = /^(?:0:)?speaker_[0-9]+$/u;
+  if (!anchorSpeaker.test(customerSpeaker) || !anchorSpeaker.test(sellerSpeaker) || customerSpeaker === sellerSpeaker ||
+      customer.quote.replace(/[^\p{L}\p{N}]/gu, '').length < 5 || seller.quote.replace(/[^\p{L}\p{N}]/gu, '').length < 5 ||
+      Math.abs(customer.segmentIndex - seller.segmentIndex) > 5) return result;
+
+  const criteria = Object.fromEntries(criterionKeys.flatMap(key => {
+    const [evidence] = fragmentEvidence.criteria[key];
+    return evidence && hasEvidence(evidence, transcript) && transcript.segments[evidence.segmentIndex].speaker === sellerSpeaker
+      ? [[key, evidence]] : [];
+  })) as Partial<Record<(typeof criterionKeys)[number], z.infer<typeof evidenceSchema>>>;
+  return { ...result, fragmentEvidence: { customer, seller, criteria } };
 }
 
 export function validateAnalysis(value: unknown, transcript?: DialogTranscript, context?: DialogContext, allowUnscorable = false): DialogAnalysis {

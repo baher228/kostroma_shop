@@ -57,10 +57,12 @@ type AudioQcRecordingRow = {
   updated_at: Date | string;
   qc_session_id?: string | null;
   qc_status?: AudioQcQcSessionStatus | null;
+  analysis_disposition?: NonNullable<AudioQcRecordingSummary['qc']>['analysisDisposition'] | null;
   analysis_id?: string | null;
   analysis_version?: number | string | null;
   overall_score?: number | string | null;
   quality_class?: 'good' | 'neutral' | 'bad' | null;
+  score_scope?: string | null;
   analyzed_at?: Date | string | null;
 };
 
@@ -168,12 +170,14 @@ const mapRecording = (row: AudioQcRecordingRow): AudioQcRecordingSummary => ({
   qc: row.qc_session_id ? {
     sessionId: row.qc_session_id,
     status: row.qc_status!,
+    ...(row.analysis_disposition ? { analysisDisposition: row.analysis_disposition } : {}),
     latestAnalysis: row.analysis_id ? {
       id: row.analysis_id,
       version: Number(row.analysis_version),
       overallScore: Number(row.overall_score),
       qualityClass: row.quality_class!,
       analyzedAt: new Date(row.analyzed_at!).toISOString(),
+      ...(row.score_scope === 'fragment' ? { scoreScope: 'fragment' as const } : {}),
     } : null,
   } : null,
 });
@@ -507,10 +511,12 @@ export const listAudioQcRecordings = async (
           ${selectColumns},
           q.id AS qc_session_id,
           q.status AS qc_status,
+          q.analysis_disposition,
           a.id AS analysis_id,
           a.version AS analysis_version,
           a.overall_score,
           a.quality_class,
+          a.score_scope,
           a.analyzed_at
         FROM audio_qc_recordings r
         LEFT JOIN qc_sessions linked ON linked.id = r.ml_session_id AND linked.shop_id = r.shop_id
@@ -526,7 +532,8 @@ export const listAudioQcRecordings = async (
         ) recovered ON TRUE
         LEFT JOIN qc_sessions q ON q.id = COALESCE(linked.id, recovered.id)
         LEFT JOIN LATERAL (
-          SELECT ar.id, ar.version, ar.overall_score, ar.quality_class, ar.analyzed_at
+          SELECT ar.id, ar.version, ar.overall_score, ar.quality_class, ar.analyzed_at,
+            ar.technical_metadata->>'scoreScope' AS score_scope
           FROM qc_analysis_results ar
           WHERE ar.session_id = q.id AND q.analysis_disposition IS DISTINCT FROM 'insufficient_data'
           ORDER BY ar.version DESC

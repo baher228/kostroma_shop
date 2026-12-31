@@ -1,7 +1,7 @@
 import { qcConfig, usesSpark } from './config';
 import { GigaChatAnalysisProvider, NexaraSttProvider } from './providers';
 import { MinioQcStorage } from './storage';
-import { assembleDialog, hasUsableSpeech, isScorableDialog } from './dialog';
+import { assembleDialog, hasUsableSpeech, isScorableDialog, scoreObservableFragment } from './dialog';
 import { LlmAnalysisProvider, QcError, QcJob, QcStorage, SttProvider } from './types';
 import { SparkAnalysisProvider, SparkSttProvider, SparkTransport } from './sparkProvider';
 import { QualityControlRepository } from '../repositories/qualityControlRepository';
@@ -78,9 +78,10 @@ export class QualityControlWorker {
             following = await this.options.repository.readDialogContext(following.nextPiece.transcript.sessionId);
             result = await this.options.analysis.analyzeDialog(assembly.transcript, { previous: context.previous, next: following.context.next });
           }
-          if (!isScorableDialog(result)) {
+          const scored = isScorableDialog(result) ? result : scoreObservableFragment(result);
+          if (!scored) {
             await this.options.repository.completeUnscoredAnalysis(job, 'incomplete_or_unconfirmed');
-          } else if (!await this.options.repository.completeAnalysis(job, result, assembly)) {
+          } else if (!await this.options.repository.completeAnalysis(job, scored, assembly)) {
             await this.options.repository.completeUnscoredAnalysis(job, 'neighbor_already_processed');
           }
         } else {

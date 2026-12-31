@@ -79,11 +79,13 @@ export type AudioQcLatestAnalysis = {
   overallScore: number;
   qualityClass: QualityClass;
   analyzedAt: string;
+  scoreScope?: 'fragment';
 };
 
 export type AudioQcRecordingQc = {
   sessionId: string;
   status: QcSessionStatus;
+  analysisDisposition?: 'scored' | 'insufficient_data' | 'included_in_dialog';
   latestAnalysis: AudioQcLatestAnalysis | null;
 };
 

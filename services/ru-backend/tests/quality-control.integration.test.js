@@ -10,7 +10,7 @@ const { QualityControlRetentionWorker } = require('../dist/quality-control/reten
 const { retentionForAnalysis } = require('../dist/quality-control/retention');
 const { MinioQcStorage } = require('../dist/quality-control/storage');
 const { QcError } = require('../dist/quality-control/types');
-const { criterionKeys } = require('../dist/quality-control/analysis');
+const { criterionKeys, validateSparkAnalysis } = require('../dist/quality-control/analysis');
 const { qcConfig } = require('../dist/quality-control/config');
 
 let db;
@@ -679,5 +679,56 @@ test('short and incomplete transcripts finish without a score or invented result
     assert.equal(status.status, 'completed');
     assert.equal(status.analysisDisposition, 'insufficient_data');
     assert.equal(await repository.getAnalysis(manager, session.id), null);
+  }
+});
+
+test('Spark scores the evidenced part of an unfinished consultation without assuming a sale', async () => {
+  const repository = new QualityControlRepository(db);
+  const session = await contextRecording('fragment', '2027-07-01T10:00:00Z', '2027-07-01T10:00:40Z', { device: 'fragment-tablet' });
+  const customer = 'Какой из этих сыров без лактозы?';
+  const seller = 'Без лактозы вот этот, он мягкий и несолёный.';
+  await db.query("UPDATE qc_transcript_segments SET speaker='speaker_0',text=$1 WHERE transcript_id='transcript-fragment'", [customer]);
+  await db.query(`INSERT INTO qc_transcript_segments(id,transcript_id,position,speaker,text,start_time,end_time)
+    VALUES('fragment-seller','transcript-fragment',1,'speaker_1',$1,10,14)`, [seller]);
+  await repository.enqueue(manager, session.id, true, 'fragment');
+
+  const analysis = makeAnalysis(8);
+  analysis.boundaries.start = 'unknown';
+  analysis.boundaries.end = 'unknown';
+  analysis.boundaries.confidence = 'low';
+  analysis.dialog.saleIntentDetected = false;
+  analysis.dialog.hasObjection = false;
+  analysis.quality.criteria.productKnowledge.score = 9;
+  const evidence = {
+    ...analysis,
+    claimEvidence: Object.fromEntries(Object.keys(analysis.dialog).map(key => [key, []])),
+    fragmentEvidence: {
+      customer: [{ segmentIndex: 0, quote: customer }],
+      seller: [{ segmentIndex: 1, quote: seller }],
+      criteria: {
+        ...Object.fromEntries(criterionKeys.map(key => [key, []])),
+        productKnowledge: [{ segmentIndex: 1, quote: seller }],
+        politeness: [{ segmentIndex: 0, quote: customer }],
+        needsDiscovery: [{ segmentIndex: 1, quote: 'Придуманная реплика' }],
+      },
+    },
+  };
+  const worker = new QualityControlWorker({ repository, storage: {}, stt: {}, scoreWholeDialogs: true,
+    analysis: { async analyzeDialog(transcript, context) {
+      const noSeller = validateSparkAnalysis(evidence, {
+        ...transcript, segments: transcript.segments.map(segment => ({ ...segment, speaker: '0:speaker_0' })),
+      }, context);
+      assert.equal(noSeller.fragmentEvidence, undefined);
+      return { ...validateSparkAnalysis(evidence, transcript, context), metadata: { provider: 'spark', model: 'test' },
+        promptVersion: '1.4-spark', scorecardVersion: '1.0', schemaVersion: '1.2' };
+    } }, maxAttempts: 1, retryBaseMs: 1, leaseMs: 60_000, pollIntervalMs: 50 });
+
+  assert.equal(await worker.runOnce(), true);
+  const result = await repository.getAnalysis(manager, session.id);
+  assert.equal(result.overallScore, 90);
+  assert.equal(result.metadata.scoreScope, 'fragment');
+  assert.equal(result.structuredResult.dialog.purchaseCompleted, false);
+  for (const key of criterionKeys.filter(key => key !== 'productKnowledge')) {
+    assert.equal(result.structuredResult.quality.criteria[key].status, 'not_applicable');
   }
 });

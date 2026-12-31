@@ -36,6 +36,9 @@ export const AudioQcHistory = ({ shopName, shops, showShop, recordings, total, l
           <tbody>
             {recordings.map((recording) => {
               const analysis = recording.qc?.latestAnalysis;
+              const disposition = recording.qc?.analysisDisposition;
+              const pendingResult = recording.qc?.status === 'completed' && disposition === 'insufficient_data'
+                ? 'Недостаточно данных' : disposition === 'included_in_dialog' ? 'Учтено в другом фрагменте' : 'Ожидается';
               const processing = recording.qc ? qcStatusLabels[recording.qc.status] : recordingStatusLabels[recording.status];
               return (
                 <tr
@@ -51,8 +54,8 @@ export const AudioQcHistory = ({ shopName, shops, showShop, recordings, total, l
                   <td>{formatDuration(recording.durationSec)}</td>
                   <td>{recording.recordingMode === 'vad_auto' ? 'Авто по речи' : 'Ручная'}</td>
                   <td title={recording.lastError ?? undefined}>{processing}</td>
-                  <td>{analysis ? `${Math.round(Number(analysis.overallScore))}/100` : '—'}</td>
-                  <td>{analysis ? <span className={`qc-quality-badge ${analysis.qualityClass}`}>{qualityLabels[analysis.qualityClass]}</span> : 'Ожидается'}</td>
+                  <td>{analysis ? `${Math.round(Number(analysis.overallScore))}/100${analysis.scoreScope === 'fragment' ? ' по фрагменту' : ''}` : '—'}</td>
+                  <td>{analysis ? <span className={`qc-quality-badge ${analysis.qualityClass}`}>{qualityLabels[analysis.qualityClass]}</span> : pendingResult}</td>
                   <td><button className="secondary qc-open-button" type="button" onClick={(event) => { event.stopPropagation(); onOpen(recording); }}>Подробнее</button></td>
                 </tr>
               );

@@ -223,8 +223,12 @@ export async function analyzeStructuredDialog(
     if (tail) segments.reverse();
     return { language: neighbor.language, gapSeconds: neighbor.gapSeconds, segments };
   };
-  const projectedContext = context && maxChars - mainContent.length >= 60
-    ? { previous: projectNeighbor(context.previous, true), next: projectNeighbor(context.next, false) } : undefined;
+  const emptyContext = { previous: null, next: null };
+  const contextFits = maxChars - mainContent.length >= 60;
+  // Keep the local model focused on the recording being rated. Only the worker
+  // can add a verified continuation to the scored transcript.
+  const projectedContext = !contextFits ? undefined : provider === 'spark' ? emptyContext
+    : context ? { previous: projectNeighbor(context.previous, true), next: projectNeighbor(context.next, false) } : undefined;
   const content = JSON.stringify({ ...dialog, ...(projectedContext ? { context: projectedContext } : {}) });
   if (!transcript.segments.some((segment) => segment.text.trim())) throw new QcError('ANALYSIS_EMPTY_TRANSCRIPT', 'An empty transcript cannot be analyzed.', 422);
   if (content.length > maxChars) throw new QcError('ANALYSIS_INPUT_TOO_LARGE', 'The transcript exceeds the configured model input limit.', 422);
@@ -255,7 +259,7 @@ segments могут включать проверяемые части одно�
   let data: unknown;
   try { data = JSON.parse(choice.message.content); }
   catch { throw new QcError(`${code}_JSON_INVALID`, 'The analysis provider returned invalid structured JSON.', 502, true); }
-  const currentContext = projectedContext ?? { previous: null, next: null };
+  const currentContext = (provider === 'spark' ? context : projectedContext) ?? emptyContext;
   const result = config.requireClaimEvidence
     ? (provider === 'spark' ? validateSparkAnalysis(data, transcript, currentContext) : validateEvidencedAnalysis(data, transcript, currentContext))
     : { analysis: validateAnalysis(data, transcript, currentContext) };
@@ -264,7 +268,7 @@ segments могут включать проверяемые части одно�
     ...result,
     metadata: { provider, model: parsed.data.model ?? config.model ?? 'GigaChat-3-Pro', latencyMs: Date.now() - started,
       inputTokens: usage?.prompt_tokens, outputTokens: usage?.completion_tokens, totalTokens: usage?.total_tokens },
-    promptVersion: provider === 'spark' ? '1.4-spark' : config.requireClaimEvidence ? '1.3' : PROMPT_VERSION,
+    promptVersion: provider === 'spark' ? '1.4-spark.1' : config.requireClaimEvidence ? '1.3' : PROMPT_VERSION,
     scorecardVersion: SCORECARD_VERSION, schemaVersion: ANALYSIS_SCHEMA_VERSION,
   };
 }

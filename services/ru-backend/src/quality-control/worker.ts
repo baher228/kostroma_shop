@@ -71,6 +71,7 @@ export class QualityControlWorker {
             ? await this.options.repository.readDialogContext(pieces[pieces.length - 1].transcript.sessionId)
             : { context, nextPiece };
           let result = await this.options.analysis.analyzeDialog(assembly.transcript, { previous: context.previous, next: following.context.next });
+          const anchor = { result, assembly: { ...assembly, pieces: [...pieces] } };
           while (!previousMembers.length && pieces.length < 3 && result.analysis.boundaries.end === 'continues_next' &&
             result.analysis.boundaries.confidence !== 'low' && following.nextPiece && hasUsableSpeech(following.nextPiece.transcript)) {
             pieces.push(following.nextPiece);
@@ -78,7 +79,16 @@ export class QualityControlWorker {
             following = await this.options.repository.readDialogContext(following.nextPiece.transcript.sessionId);
             result = await this.options.analysis.analyzeDialog(assembly.transcript, { previous: context.previous, next: following.context.next });
           }
-          const scored = isScorableDialog(result) ? result : scoreObservableFragment(result);
+          let scored = isScorableDialog(result) ? result : null;
+          if (!scored) {
+            const anchorScore = scoreObservableFragment(anchor.result);
+            if (anchorScore) {
+              scored = anchorScore;
+              assembly = anchor.assembly;
+            } else {
+              scored = scoreObservableFragment(result);
+            }
+          }
           if (!scored) {
             await this.options.repository.completeUnscoredAnalysis(job, 'incomplete_or_unconfirmed');
           } else if (!await this.options.repository.completeAnalysis(job, scored, assembly)) {

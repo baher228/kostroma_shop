@@ -88,6 +88,8 @@ test('Spark providers use the local contract without forwarding domain identifie
       const requestBody = JSON.parse(request.body);
       assert.equal(requestBody.model, 'qc-dialog');
       assert.equal(requestBody.response_format.json_schema.name, 'quality_control');
+      assert.deepEqual(JSON.parse(requestBody.messages[1].content).context, { previous: null, next: null });
+      assert.ok(!request.body.includes('UNRELATED_NEIGHBOR'));
       return Response.json({ ...completion(), model: 'qc-dialog' });
     });
   const stt = await new SparkSttProvider(transport, 1000).transcribe(input);
@@ -95,7 +97,9 @@ test('Spark providers use the local contract without forwarding domain identifie
   assert.equal(stt.metadata.provider, 'spark');
   const result = await new SparkAnalysisProvider(transport, {
     model: 'qc-dialog', timeoutMs: 1000, maxTranscriptChars: 24000, maxTokens: 3072,
-  }).analyzeDialog(stt.transcript);
+  }).analyzeDialog(stt.transcript, {
+    previous: null, next: { language: 'ru', gapSeconds: 2, segments: [{ speaker: 'speaker_0', text: 'UNRELATED_NEIGHBOR' }] },
+  });
   assert.equal(result.metadata.provider, 'spark');
   assert.equal(result.metadata.model, 'qc-dialog');
 });

@@ -36,10 +36,16 @@ export type SttResult = { transcript: DialogTranscript; metadata: ProviderMetada
 export interface SttProvider {
   transcribe(input: { sessionId: string; audio: Buffer; mimeType: string; filename: string; duration: number | null }): Promise<SttResult>;
 }
+type QuoteEvidence = { segmentIndex: number; quote: string };
 export type AnalysisResult = {
   analysis: DialogAnalysis; metadata: ProviderMetadata;
   promptVersion: string; scorecardVersion: string; schemaVersion: string;
-  claimEvidence?: Partial<Record<keyof DialogAnalysis['dialog'], Array<{ segmentIndex: number; quote: string }>>>;
+  claimEvidence?: Partial<Record<keyof DialogAnalysis['dialog'], QuoteEvidence[]>>;
+  fragmentEvidence?: {
+    customer: QuoteEvidence; seller: QuoteEvidence;
+    criteria: Partial<Record<keyof DialogAnalysis['quality']['criteria'], QuoteEvidence>>;
+  };
+  scoreScope?: 'fragment';
 };
 export interface LlmAnalysisProvider { analyzeDialog(transcript: DialogTranscript, context?: DialogContext): Promise<AnalysisResult> }
 export interface QcStorage {

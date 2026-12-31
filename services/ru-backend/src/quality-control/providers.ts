@@ -3,7 +3,7 @@ import { Agent } from 'node:https';
 import { rootCertificates } from 'node:tls';
 import GigaChat, { type GigaChatClientConfig } from 'gigachat';
 import { z } from 'zod';
-import { ANALYSIS_SCHEMA_VERSION, SCORECARD_VERSION, dialogAnalysisJsonSchema, evidencedAnalysisJsonSchema, validateAnalysis, validateEvidencedAnalysis } from './analysis';
+import { ANALYSIS_SCHEMA_VERSION, SCORECARD_VERSION, dialogAnalysisJsonSchema, evidencedAnalysisJsonSchema, sparkAnalysisJsonSchema, validateAnalysis, validateEvidencedAnalysis, validateSparkAnalysis } from './analysis';
 import { DIALOG_ANALYSIS_PROMPT, PROMPT_VERSION, SPARK_DIALOG_ANALYSIS_PROMPT } from './prompts/dialog-analysis';
 import { QcError, type AnalysisResult, type DialogContext, type DialogNeighbor, type DialogTranscript, type LlmAnalysisProvider, type SttProvider, type SttResult, type TranscriptSegment } from './types';
 
@@ -230,7 +230,8 @@ export async function analyzeStructuredDialog(
   if (content.length > maxChars) throw new QcError('ANALYSIS_INPUT_TOO_LARGE', 'The transcript exceeds the configured model input limit.', 422);
   const started = Date.now();
   const code = provider.toUpperCase();
-  const schema = config.requireClaimEvidence ? evidencedAnalysisJsonSchema : dialogAnalysisJsonSchema;
+  const schema = config.requireClaimEvidence
+    ? (provider === 'spark' ? sparkAnalysisJsonSchema : evidencedAnalysisJsonSchema) : dialogAnalysisJsonSchema;
   const prompt = provider === 'spark' ? SPARK_DIALOG_ANALYSIS_PROMPT
     : config.requireClaimEvidence ? `${DIALOG_ANALYSIS_PROMPT}
 segments могут включать проверяемые части одного разговора. Префикс говорящего указывает файл, а не его роль.
@@ -255,14 +256,15 @@ segments могут включать проверяемые части одно�
   try { data = JSON.parse(choice.message.content); }
   catch { throw new QcError(`${code}_JSON_INVALID`, 'The analysis provider returned invalid structured JSON.', 502, true); }
   const currentContext = projectedContext ?? { previous: null, next: null };
-  const result = config.requireClaimEvidence ? validateEvidencedAnalysis(data, transcript, currentContext)
+  const result = config.requireClaimEvidence
+    ? (provider === 'spark' ? validateSparkAnalysis(data, transcript, currentContext) : validateEvidencedAnalysis(data, transcript, currentContext))
     : { analysis: validateAnalysis(data, transcript, currentContext) };
   const usage = parsed.data.usage;
   return {
     ...result,
     metadata: { provider, model: parsed.data.model ?? config.model ?? 'GigaChat-3-Pro', latencyMs: Date.now() - started,
       inputTokens: usage?.prompt_tokens, outputTokens: usage?.completion_tokens, totalTokens: usage?.total_tokens },
-    promptVersion: provider === 'spark' ? '1.3-spark.1' : config.requireClaimEvidence ? '1.3' : PROMPT_VERSION,
+    promptVersion: provider === 'spark' ? '1.4-spark' : config.requireClaimEvidence ? '1.3' : PROMPT_VERSION,
     scorecardVersion: SCORECARD_VERSION, schemaVersion: ANALYSIS_SCHEMA_VERSION,
   };
 }

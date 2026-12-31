@@ -253,7 +253,7 @@ export const AudioQcRecordingDetails = ({ recording, session, shopName, onClose,
               <section className="qc-detail-section qc-detail-facts">
                 <div><span>Статус</span><strong>{currentStatus ? qcStatusLabels[currentStatus] : 'Нет данных'}</strong></div>
                 <div><span>Итог</span>{analysis ? <strong className={`qc-quality-badge ${analysis.qualityClass}`}>{qualityLabels[analysis.qualityClass]}</strong> : <strong>Ожидается</strong>}</div>
-                <div><span>Оценка</span><strong>{analysis ? `${Math.round(Number(analysis.overallScore))}/100` : '—'}</strong></div>
+                <div><span>{analysis?.metadata.scoreScope === 'fragment' ? 'Оценка по фрагменту' : 'Оценка'}</span><strong>{analysis ? `${Math.round(Number(analysis.overallScore))}/100` : '—'}</strong></div>
                 <div><span>Режим</span><strong>{recording.recordingMode === 'vad_auto' ? 'Авто по речи' : 'Ручная запись'}</strong></div>
               </section>
               {(errors.session || errors.status) && <p className="error">{errors.session || errors.status}</p>}

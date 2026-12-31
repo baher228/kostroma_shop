@@ -18,12 +18,14 @@ export type AudioQcRecordingStatus =
 export type AudioQcRecordingQcSummary = {
   sessionId: string;
   status: 'created' | 'queued' | 'transcribing' | 'analysis_queued' | 'analyzing' | 'completed' | 'transcription_failed' | 'analysis_failed';
+  analysisDisposition?: 'scored' | 'insufficient_data' | 'included_in_dialog';
   latestAnalysis: {
     id: string;
     version: number;
     overallScore: number;
     qualityClass: 'good' | 'neutral' | 'bad';
     analyzedAt: string;
+    scoreScope?: 'fragment';
   } | null;
 };
 

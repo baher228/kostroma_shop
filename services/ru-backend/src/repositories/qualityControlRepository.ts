@@ -310,8 +310,9 @@ export class QualityControlRepository {
       WHERE a.session_id=$1 AND ($2 OR s.analysis_disposition IS DISTINCT FROM 'insufficient_data')
       ORDER BY version DESC ${history ? '' : 'LIMIT 1'}`, [sessionId, history]);
     const mapped = result.rows.map((r: Row) => {
-      const { dialogSources, claimEvidence, ...metadata } = r.technical_metadata as {
-        dialogSources?: DialogSource[]; claimEvidence?: AnalysisResult['claimEvidence']; [key: string]: unknown;
+      const { dialogSources, claimEvidence, fragmentEvidence, ...metadata } = r.technical_metadata as {
+        dialogSources?: DialogSource[]; claimEvidence?: AnalysisResult['claimEvidence'];
+        fragmentEvidence?: AnalysisResult['fragmentEvidence']; [key: string]: unknown;
       };
       const structuredResult = r.structured_result as AnalysisResult['analysis'];
       const projectEvidence = (findings: typeof structuredResult.problems) => findings.map(finding => ({ ...finding,
@@ -502,7 +503,8 @@ export class QualityControlRepository {
         analysis.customer.satisfaction, analysis.dialog.hasConflict, analysis.dialog.hasComplaint, analysis.dialog.hasObjection,
         analysis.violations.length, analysis.violations.filter(v => v.severity === 'critical').length,
         JSON.stringify(analysis), JSON.stringify({ ...technicalMetadata(result.metadata),
-          ...(assembly ? { dialogSources: assembly.sources, claimEvidence: result.claimEvidence } : {}) })]);
+          ...(assembly ? { dialogSources: assembly.sources, claimEvidence: result.claimEvidence } : {}),
+          ...(result.scoreScope ? { scoreScope: result.scoreScope, fragmentEvidence: result.fragmentEvidence } : {}) })]);
       for (const [key, criterion] of Object.entries(analysis.quality.criteria)) {
         await client.query(`INSERT INTO qc_criterion_scores(id,analysis_id,criterion_key,score,max_score,status,comment)
           VALUES($1,$2,$3,$4,$5,$6,$7)`, [id('qcc'), analysisId, key, criterion.score, criterion.maxScore, criterion.status, criterion.comment]);

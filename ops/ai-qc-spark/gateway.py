@@ -7,6 +7,7 @@ import tempfile
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from queue import Empty, SimpleQueue
 from threading import BoundedSemaphore
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -78,11 +79,16 @@ class Gateway:
         self.max_wav_seconds = 1600
         self.max_json_bytes = 512 * 1024
         self.max_response_bytes = 4 * 1024 * 1024
-        self.inference_slots = BoundedSemaphore(int(os.environ.get("QC_INFERENCE_JOBS", "2")))
-        self.stt_slots = BoundedSemaphore(1)
-        self.llm_slots = BoundedSemaphore(int(os.environ.get("QC_LLM_SLOTS", "1")))
+        stt_slots = int(os.environ.get("QC_STT_SLOTS", "1"))
+        llm_slots = int(os.environ.get("QC_LLM_SLOTS", "1"))
+        if not 1 <= stt_slots <= 4 or llm_slots < 1:
+            raise ValueError("Invalid inference concurrency")
+        self.inference_slots = BoundedSemaphore(int(os.environ.get("QC_INFERENCE_JOBS", stt_slots + llm_slots)))
+        self.stt_slots = BoundedSemaphore(stt_slots)
+        self.llm_slots = BoundedSemaphore(llm_slots)
+        self.whisper_threads = 8 // stt_slots
         self.client = build_opener(NoRedirect)
-        self.diarizer = None
+        self.diarizers = SimpleQueue()
 
     def stt(self, data, mime_type):
         with tempfile.TemporaryDirectory(prefix="audio-qc-") as work:
@@ -93,8 +99,9 @@ class Gateway:
             try:
                 subprocess.run(
                     [str(self.whisper), "-m", str(self.whisper_model), "-f", str(wav), "-l", "ru",
-                     "-ng", "-t", "8", "-oj", "-of", str(prefix), "-ml", "80", "-sow", "-sns"],
+                     "-ng", "-t", str(self.whisper_threads), "-oj", "-of", str(prefix), "-ml", "80", "-sow", "-sns"],
                     check=True, timeout=300, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    env={**os.environ, "CUDA_VISIBLE_DEVICES": ""},
                 )
                 output = prefix.with_suffix(".json")
                 if output.stat().st_size > self.max_response_bytes:
@@ -137,24 +144,31 @@ class Gateway:
 
     def speaker_turns(self, wav):
         import numpy as np
-        import sherpa_onnx
-        if self.diarizer is None:
-            config = sherpa_onnx.OfflineSpeakerDiarizationConfig(
-                segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
-                    pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(model=str(self.segmentation_model)),
-                    num_threads=2,
-                ),
-                embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(self.embedding_model), num_threads=2),
-                clustering=sherpa_onnx.FastClusteringConfig(num_clusters=-1, threshold=0.5),
-                min_duration_on=0.2,
-                min_duration_off=0.4,
-            )
-            if not config.validate():
-                raise GatewayError(500, "DIARIZATION_CONFIG_INVALID")
-            self.diarizer = sherpa_onnx.OfflineSpeakerDiarization(config)
         with wave.open(str(wav), "rb") as audio:
             samples = np.frombuffer(audio.readframes(audio.getnframes()), dtype="<i2").astype(np.float32) / 32768
-        return self.diarizer.process(samples).sort_by_start_time()
+        try:
+            diarizer = self.diarizers.get_nowait()
+        except Empty:
+            diarizer = self.make_diarizer()
+        turns = diarizer.process(samples).sort_by_start_time()
+        self.diarizers.put(diarizer)
+        return turns
+
+    def make_diarizer(self):
+        import sherpa_onnx
+        config = sherpa_onnx.OfflineSpeakerDiarizationConfig(
+            segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
+                pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(model=str(self.segmentation_model)),
+                num_threads=2,
+            ),
+            embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(self.embedding_model), num_threads=2),
+            clustering=sherpa_onnx.FastClusteringConfig(num_clusters=-1, threshold=0.5),
+            min_duration_on=0.2,
+            min_duration_off=0.4,
+        )
+        if not config.validate():
+            raise GatewayError(500, "DIARIZATION_CONFIG_INVALID")
+        return sherpa_onnx.OfflineSpeakerDiarization(config)
 
     def call_llm(self, path, body=None, timeout=225):
         request = Request(self.llm_url + path, data=body, headers={

@@ -20,6 +20,39 @@ before(async () => {
 });
 after(async () => { await db?.close(); });
 
+test('one analysis worker and two transcription workers start together and drain on stop', async () => {
+  const stages = [];
+  let release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  let notify;
+  const started = new Promise(resolve => { notify = resolve; });
+  const worker = new QualityControlWorker({
+    separateStages: true, transcriptionConcurrency: 2, pollIntervalMs: 100,
+  });
+  worker.runOnce = async stage => {
+    stages.push(stage);
+    if (stages.length === 3) notify();
+    await blocked;
+    return true;
+  };
+  let deadline;
+  try {
+    worker.start();
+    await Promise.race([
+      started,
+      new Promise((_, reject) => {
+        deadline = setTimeout(() => reject(new Error('QC lanes did not start concurrently')), 1_000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(deadline);
+    const stopped = worker.stop();
+    release();
+    await stopped;
+  }
+  assert.deepEqual(stages.sort(), ['analysis', 'transcription', 'transcription']);
+});
+
 test('all Russia migrations apply and the existing migration runner is repeatable', async () => {
   const first = await db.query('SELECT name FROM schema_migrations ORDER BY name');
   const migrationCount = readdirSync(path.resolve(__dirname, '../migrations')).filter(name => name.endsWith('.sql')).length;

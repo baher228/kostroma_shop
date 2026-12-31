@@ -63,6 +63,7 @@ export const qcConfig = {
   sparkApiKey: process.env.QC_SPARK_API_KEY || '',
   sparkHttpProxy: process.env.QC_SPARK_HTTP_PROXY || '',
   sparkLlmModel: process.env.QC_SPARK_LLM_MODEL || 'qwen3-4b-instruct-q4km',
+  sparkSttConcurrency: integer('QC_SPARK_STT_CONCURRENCY', 1, 1, 4),
   sparkSttTimeoutMs: integer('QC_SPARK_STT_TIMEOUT_MS', 360_000, 1000, 900_000),
   sparkLlmTimeoutMs: integer('QC_SPARK_LLM_TIMEOUT_MS', 240_000, 1000, 900_000),
   sparkLlmMaxTranscriptChars: integer('QC_SPARK_LLM_MAX_TRANSCRIPT_CHARS', 24_000, 1000, 100_000),

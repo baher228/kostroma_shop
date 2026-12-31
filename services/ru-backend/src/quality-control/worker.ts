@@ -20,6 +20,7 @@ export type QualityControlWorkerOptions = {
   nexaraBalanceCooldownMs?: number;
   sparkRetryDelayMs?: number;
   separateStages?: boolean;
+  transcriptionConcurrency?: number;
 };
 
 const normalizeProcessingError = (error: unknown): QcError => {
@@ -28,7 +29,7 @@ const normalizeProcessingError = (error: unknown): QcError => {
 };
 
 export class QualityControlWorker {
-  private readonly timers = new Map<QcJob['stage'] | undefined, NodeJS.Timeout>();
+  private readonly timers = new Set<NodeJS.Timeout>();
   private readonly active = new Set<Promise<boolean>>();
   private stopping = false;
 
@@ -112,14 +113,20 @@ export class QualityControlWorker {
   start() {
     if (this.timers.size || this.active.size) return;
     this.stopping = false;
-    const stages: Array<QcJob['stage'] | undefined> = this.options.separateStages
-      ? ['transcription', 'analysis'] : [undefined];
-    for (const stage of stages) this.schedule(stage, 0);
+    if (!this.options.separateStages) {
+      this.schedule(undefined, 0);
+      return;
+    }
+    const transcriptionConcurrency = this.options.transcriptionConcurrency ?? 1;
+    for (let slot = 0; slot < transcriptionConcurrency; slot++) {
+      this.schedule('transcription', 0);
+    }
+    this.schedule('analysis', 0);
   }
 
   private schedule(stage: QcJob['stage'] | undefined, delay: number) {
-    this.timers.set(stage, setTimeout(async () => {
-      this.timers.delete(stage);
+    const timer = setTimeout(async () => {
+      this.timers.delete(timer);
       if (this.stopping) return;
       const task = this.runOnce(stage);
       this.active.add(task);
@@ -132,12 +139,13 @@ export class QualityControlWorker {
         this.active.delete(task);
         if (!this.stopping) this.schedule(stage, processed ? 0 : this.options.pollIntervalMs);
       }
-    }, delay));
+    }, delay);
+    this.timers.add(timer);
   }
 
   async stop() {
     this.stopping = true;
-    for (const timer of this.timers.values()) clearTimeout(timer);
+    for (const timer of this.timers) clearTimeout(timer);
     this.timers.clear();
     await Promise.allSettled(this.active);
   }
@@ -192,6 +200,7 @@ export const createQualityControlWorker = () => {
     contextWaitMs: 360000,
     scoreWholeDialogs: qcConfig.scoreWholeDialogs,
     separateStages: qcConfig.sttProvider === 'spark' && qcConfig.llmProvider === 'spark',
+    transcriptionConcurrency: qcConfig.sparkSttConcurrency,
     sparkRetryDelayMs: qcConfig.sparkRetryDelayMs,
   });
 };

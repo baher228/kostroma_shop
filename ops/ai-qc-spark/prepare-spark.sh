@@ -19,7 +19,7 @@ if [[ ! -s "$config/spark.env" ]]; then
     printf 'QC_GATEWAY_API_KEY='
     python3 -c 'import secrets; print(secrets.token_urlsafe(48))'
     printf 'QC_LLM_UPSTREAM_API_KEY=%s\n' "$(cat "$config/upstream.key")"
-    printf 'QC_LLM_MODEL=qwen3-4b-instruct-q4km\nQC_INFERENCE_JOBS=2\nQC_LLM_SLOTS=1\n'
+    printf 'QC_LLM_MODEL=qwen3-4b-instruct-q4km\nQC_INFERENCE_JOBS=2\nQC_STT_SLOTS=1\nQC_LLM_SLOTS=1\n'
     printf 'QC_WHISPER_BIN=%s/whisper-build/bin/whisper-cli\n' "$state"
     printf 'QC_WHISPER_MODEL=%s/models/ggml-large-v3-turbo-q5_0.bin\n' "$state"
     printf 'QC_SEGMENTATION_MODEL=%s/models/speaker-segmentation.onnx\n' "$state"

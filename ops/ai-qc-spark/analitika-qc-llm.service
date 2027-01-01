@@ -1,10 +1,10 @@
 [Unit]
-Description=Dedicated CPU LLM for AI QC
+Description=Dedicated CUDA LLM for AI QC
 
 [Service]
 Type=simple
 WorkingDirectory=%h/.local/share/analitika-qc
-ExecStart=%h/.local/share/analitika-qc/llama-build/bin/llama-server -m %h/.local/share/analitika-qc/models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf --host 127.0.0.1 --port 18191 --alias qwen3-4b-instruct-q4km --api-key-file %h/.config/analitika-qc/upstream.key --parallel 2 --ctx-size 32768 --n-gpu-layers 0 --threads 5 --threads-batch 5 --batch-size 256 --ubatch-size 256 --reasoning off --no-webui
+ExecStart=/usr/bin/python3 %h/.local/share/analitika-qc/gpu_priority.py %h/.local/share/analitika-qc/llama-cuda/bin/llama-server -m %h/.local/share/analitika-qc/models/Qwen3-4B-Instruct-2507-Q4_K_M.gguf --host 127.0.0.1 --port 18191 --alias qwen3-4b-instruct-q4km --api-key-file %h/.config/analitika-qc/upstream.key --parallel 2 --ctx-size 32768 --n-gpu-layers 99 --threads 5 --threads-batch 5 --batch-size 256 --ubatch-size 256 --reasoning off --no-webui
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=15

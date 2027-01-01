@@ -8,8 +8,9 @@ state="$HOME/.local/share/analitika-qc"
 config="$HOME/.config/analitika-qc"
 units="$HOME/.config/systemd/user"
 install -d -m 700 "$state/models" "$config" "$units"
-install -m 600 "$source_dir/gateway.py" "$state/gateway.py"
-install -m 600 "$source_dir/"*.service "$units/"
+export PATH="/usr/local/cuda/bin:$PATH"
+for cmd in ss nvcc nvidia-smi; do command -v "$cmd" >/dev/null; done
+nvidia-smi --query-gpu=compute_cap --format=csv,noheader | grep -Fxq '12.1'
 
 if [[ ! -s "$config/upstream.key" ]]; then
   python3 -c 'import secrets; print(secrets.token_urlsafe(48))' > "$config/upstream.key"
@@ -27,8 +28,7 @@ if [[ ! -s "$config/spark.env" ]]; then
   } > "$config/spark.env"
 fi
 
-python3 -m venv "$state/venv"
-"$state/venv/bin/python" -m pip --disable-pip-version-check install 'sherpa-onnx==2.0.4' 'numpy==2.2.6'
+bash "$source_dir/build-diarization.sh"
 
 check_sha() {
   printf '%s  %s\n' "$1" "$2" | sha256sum --check --status
@@ -65,7 +65,7 @@ if [[ ! -d "$state/whisper.cpp/.git" ]]; then
 fi
 test "$(git -C "$state/whisper.cpp" rev-parse HEAD)" = "9386f239401074690479731c1e41683fbbeac557"
 nice -n 15 cmake -S "$state/whisper.cpp" -B "$state/whisper-build" \
-  -DGGML_CUDA=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON \
+  -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=121 -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON \
   -DWHISPER_BUILD_SERVER=OFF -DCMAKE_BUILD_TYPE=Release
 nice -n 15 cmake --build "$state/whisper-build" --target whisper-cli --parallel 3
 
@@ -73,7 +73,9 @@ if [[ ! -d "$state/llama.cpp/.git" ]]; then
   git clone --depth 1 --branch v1.2.0 https://github.com/ggml-org/llama.cpp.git "$state/llama.cpp"
 fi
 test "$(git -C "$state/llama.cpp" rev-parse HEAD)" = "7b923e60af99239b876f33c192b736623ab573cf"
-nice -n 15 cmake -S "$state/llama.cpp" -B "$state/llama-build" -DGGML_NATIVE=ON -DGGML_CUDA=OFF \
+nice -n 15 cmake -S "$state/llama.cpp" -B "$state/llama-cuda" -DGGML_NATIVE=ON -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=121 \
   -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON -DCMAKE_BUILD_TYPE=Release
-nice -n 15 cmake --build "$state/llama-build" --target llama-server --parallel 4
+nice -n 15 cmake --build "$state/llama-cuda" --target llama-server --parallel 4
+install -m 600 "$source_dir/gateway.py" "$source_dir/gpu_priority.py" "$state/"
+install -m 600 "$source_dir/"*.service "$units/"
 systemctl --user daemon-reload

@@ -10,7 +10,9 @@ EnvironmentFile=%h/.config/analitika-qc/spark.env
 Environment=TMPDIR=%t/analitika-qc-audio
 RuntimeDirectory=analitika-qc-audio
 RuntimeDirectoryMode=0700
-ExecStart=%h/.local/share/analitika-qc/venv/bin/python %h/.local/share/analitika-qc/gateway.py
+Environment=QC_ACCELERATOR=cuda
+Environment=LD_LIBRARY_PATH=%h/.local/share/analitika-qc/gpu-ort/lib/python3.12/site-packages/nvidia/cudnn/lib:%h/.local/share/analitika-qc/gpu-ort/lib/python3.12/site-packages/nvidia/cu13/lib:/usr/local/cuda/lib64
+ExecStart=%h/.local/share/analitika-qc/gpu-ort/bin/python %h/.local/share/analitika-qc/gateway.py
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=15

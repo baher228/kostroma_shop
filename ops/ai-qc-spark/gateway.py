@@ -4,7 +4,9 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import wave
+import gpu_priority
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from queue import Empty, SimpleQueue
@@ -87,6 +89,8 @@ class Gateway:
         self.stt_slots = BoundedSemaphore(stt_slots)
         self.llm_slots = BoundedSemaphore(llm_slots)
         self.whisper_threads = 8 // stt_slots
+        self.cuda = os.environ.get("QC_ACCELERATOR", "cpu") == "cuda"
+        self.interactive_port = int(os.environ.get("QC_INTERACTIVE_PORT", "8189"))
         self.client = build_opener(NoRedirect)
         self.diarizers = SimpleQueue()
 
@@ -97,12 +101,14 @@ class Gateway:
             duration = expected_wav(wav, self.max_wav_seconds)
             prefix = Path(work) / "transcript"
             try:
-                subprocess.run(
-                    [str(self.whisper), "-m", str(self.whisper_model), "-f", str(wav), "-l", "ru",
-                     "-ng", "-t", str(self.whisper_threads), "-oj", "-of", str(prefix), "-ml", "80", "-sow", "-sns"],
-                    check=True, timeout=300, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    env={**os.environ, "CUDA_VISIBLE_DEVICES": ""},
-                )
+                args = [str(self.whisper), "-m", str(self.whisper_model), "-f", str(wav), "-l", "ru",
+                        "-t", str(self.whisper_threads), "-oj", "-of", str(prefix), "-ml", "80", "-sow", "-sns"]
+                options = dict(timeout=300, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if self.cuda:
+                    if gpu_priority.run(args, **options):
+                        raise GatewayError(500, "WHISPER_FAILED")
+                else:
+                    subprocess.run([*args, "-ng"], check=True, env={**os.environ, "CUDA_VISIBLE_DEVICES": ""}, **options)
                 output = prefix.with_suffix(".json")
                 if output.stat().st_size > self.max_response_bytes:
                     raise GatewayError(500, "WHISPER_OUTPUT_TOO_LARGE")
@@ -144,6 +150,10 @@ class Gateway:
 
     def speaker_turns(self, wav):
         import numpy as np
+        if self.cuda:
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline and gpu_priority.interactive(self.interactive_port):
+                time.sleep(0.1)
         with wave.open(str(wav), "rb") as audio:
             samples = np.frombuffer(audio.readframes(audio.getnframes()), dtype="<i2").astype(np.float32) / 32768
         try:
@@ -155,13 +165,17 @@ class Gateway:
         return turns
 
     def make_diarizer(self):
-        import sherpa_onnx
+        if self.cuda:
+            import _sherpa_onnx as sherpa_onnx
+        else:
+            import sherpa_onnx
+        provider = "cuda" if self.cuda else "cpu"
         config = sherpa_onnx.OfflineSpeakerDiarizationConfig(
             segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
                 pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(model=str(self.segmentation_model)),
-                num_threads=2,
+                num_threads=2, provider=provider,
             ),
-            embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(self.embedding_model), num_threads=2),
+            embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(self.embedding_model), num_threads=2, provider=provider),
             clustering=sherpa_onnx.FastClusteringConfig(num_clusters=-1, threshold=0.5),
             min_duration_on=0.2,
             min_duration_off=0.4,

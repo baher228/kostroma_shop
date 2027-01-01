@@ -93,6 +93,7 @@ export type AudioQcRecordingsFilter = {
   shopId?: string;
   from?: string;
   to?: string;
+  scoredOnly?: boolean;
   limit: number;
   offset: number;
 };
@@ -498,7 +499,29 @@ export const listAudioQcRecordings = async (
   if (filter.shopId) add('r.shop_id = ?', filter.shopId);
   if (filter.from) add('r.started_at >= ?::timestamptz', filter.from);
   if (filter.to) add('r.started_at < ?::timestamptz', filter.to);
+  if (filter.scoredOnly) clauses.push('a.id IS NOT NULL');
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  const analysisJoins = `
+    LEFT JOIN qc_sessions linked ON linked.id = r.ml_session_id AND linked.shop_id = r.shop_id
+    LEFT JOIN LATERAL (
+      SELECT s.id
+      FROM qc_sessions s
+      WHERE s.shop_id = r.shop_id
+        AND s.started_at = r.started_at
+        AND s.external_session_id = r.local_recording_id
+        AND linked.id IS NULL
+      ORDER BY s.created_at DESC, s.id DESC
+      LIMIT 1
+    ) recovered ON TRUE
+    LEFT JOIN qc_sessions q ON q.id = COALESCE(linked.id, recovered.id)
+    LEFT JOIN LATERAL (
+      SELECT ar.id, ar.version, ar.overall_score, ar.quality_class, ar.analyzed_at,
+        ar.technical_metadata->>'scoreScope' AS score_scope
+      FROM qc_analysis_results ar
+      WHERE ar.session_id = q.id AND q.analysis_disposition IS DISTINCT FROM 'insufficient_data'
+      ORDER BY ar.version DESC
+      LIMIT 1
+    ) a ON TRUE`;
   const selectColumns = recordingColumns
     .split(',')
     .map((column) => `r.${column.trim()}`)
@@ -519,26 +542,7 @@ export const listAudioQcRecordings = async (
           a.score_scope,
           a.analyzed_at
         FROM audio_qc_recordings r
-        LEFT JOIN qc_sessions linked ON linked.id = r.ml_session_id AND linked.shop_id = r.shop_id
-        LEFT JOIN LATERAL (
-          SELECT s.id
-          FROM qc_sessions s
-          WHERE s.shop_id = r.shop_id
-            AND s.started_at = r.started_at
-            AND s.external_session_id = r.local_recording_id
-            AND linked.id IS NULL
-          ORDER BY s.created_at DESC, s.id DESC
-          LIMIT 1
-        ) recovered ON TRUE
-        LEFT JOIN qc_sessions q ON q.id = COALESCE(linked.id, recovered.id)
-        LEFT JOIN LATERAL (
-          SELECT ar.id, ar.version, ar.overall_score, ar.quality_class, ar.analyzed_at,
-            ar.technical_metadata->>'scoreScope' AS score_scope
-          FROM qc_analysis_results ar
-          WHERE ar.session_id = q.id AND q.analysis_disposition IS DISTINCT FROM 'insufficient_data'
-          ORDER BY ar.version DESC
-          LIMIT 1
-        ) a ON TRUE
+        ${analysisJoins}
         ${where}
         ORDER BY r.started_at DESC, r.local_recording_id DESC
         LIMIT $${params.length + 1}
@@ -547,7 +551,7 @@ export const listAudioQcRecordings = async (
       [...params, filter.limit, filter.offset],
     ),
     personalDb.query<{ total: number | string }>(
-      `SELECT COUNT(*)::int AS total FROM audio_qc_recordings r ${where};`,
+      `SELECT COUNT(*)::int AS total FROM audio_qc_recordings r ${filter.scoredOnly ? analysisJoins : ''} ${where};`,
       params,
     ),
   ]);

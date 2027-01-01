@@ -34,12 +34,12 @@ export const AudioQcStatistics = ({ overview, trends, loading, error }: {
       </div>
       {error && <p className="error">{error}</p>}
       <div className="qc-metrics-grid">
-        <Metric label="Разговоров" value={amount(overview.totalDialogs)} hint="за выбранный период" />
-        <Metric label="Обработано AI" value={processed} hint="с готовой оценкой" />
-        <Metric label="Хорошо" value={good} hint={`${Math.round(percent(good, processed))}% обработанных`} />
-        <Metric label="Нейтрально" value={neutral} hint={`${Math.round(percent(neutral, processed))}% обработанных`} />
-        <Metric label="Плохо" value={bad} hint={`${Math.round(percent(bad, processed))}% обработанных`} />
-        <Metric label="Средняя оценка" value={score(overview.averageScore)} hint="по обработанным" />
+        <Metric label="Записей в AI QC" value={amount(overview.totalDialogs)} hint="за выбранный период" />
+        <Metric label="Получили оценку" value={processed} hint="включая оценки по фрагментам" />
+        <Metric label="Хорошо" value={good} hint={`${Math.round(percent(good, processed))}% оценённых`} />
+        <Metric label="Нейтрально" value={neutral} hint={`${Math.round(percent(neutral, processed))}% оценённых`} />
+        <Metric label="Плохо" value={bad} hint={`${Math.round(percent(bad, processed))}% оценённых`} />
+        <Metric label="Средняя оценка" value={score(overview.averageScore)} hint="по записям с баллом" />
       </div>
 
       <div className="qc-secondary-metrics">

@@ -111,6 +111,7 @@ export const AudioQcPanel = ({ session }: { session: Session }) => {
   const [customFrom, setCustomFrom] = useState(dateInMoscow());
   const [customTo, setCustomTo] = useState(dateInMoscow());
   const [page, setPage] = useState(1);
+  const [scoredOnly, setScoredOnly] = useState(false);
   const [recordings, setRecordings] = useState<AudioQcRecording[]>([]);
   const [recordingsTotal, setRecordingsTotal] = useState(0);
   const [overview, setOverview] = useState<QcOverview | null>(null);
@@ -174,7 +175,7 @@ export const AudioQcPanel = ({ session }: { session: Session }) => {
     }
     const interval = intervalFor(range);
     const shopFilter = activeShopId === ALL_SHOPS ? {} : { shopId: activeShopId };
-    const recordingsRequest = api.audioQc.recordings(session.token, { ...shopFilter, ...range, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE })
+    const recordingsRequest = api.audioQc.recordings(session.token, { ...shopFilter, ...range, scoredOnly, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE })
       .then(result => {
         if (requestId !== dataRequestRef.current) return;
         setRecordings(result.recordings);
@@ -197,7 +198,7 @@ export const AudioQcPanel = ({ session }: { session: Session }) => {
     setStatsError(statsFailures.length ? messageOf(statsFailures[0].reason) : '');
     setLoadingStats(false);
     await recordingsRequest;
-  }, [activeShopId, page, range, session.token]);
+  }, [activeShopId, page, range, scoredOnly, session.token]);
 
   useEffect(() => { void loadBase(true); }, [loadBase]);
   useEffect(() => { void loadData(); }, [loadData]);
@@ -323,6 +324,15 @@ export const AudioQcPanel = ({ session }: { session: Session }) => {
         loading={loadingRecordings}
         page={page}
         pageSize={PAGE_SIZE}
+        scoredOnly={scoredOnly}
+        onScoredOnlyChange={next => {
+          dataRequestRef.current++;
+          setLoadingRecordings(true);
+          setRecordings([]);
+          setRecordingsTotal(0);
+          setScoredOnly(next);
+          setPage(1);
+        }}
         onPageChange={setPage}
         onOpen={setSelected}
       />

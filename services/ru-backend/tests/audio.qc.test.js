@@ -50,6 +50,14 @@ test('All-shops recording history omits shop filter and retains pagination', asy
   assert.deepEqual(calls.find(call => call.sql.includes('LEFT JOIN qc_sessions')).params, [25, 25]);
 });
 
+test('Recording history accepts explicit boolean query values for the score filter', () => {
+  const { audioQcRecordingsQuerySchema } = require('../dist/http/validation');
+  assert.equal(audioQcRecordingsQuerySchema.parse({}).scoredOnly, undefined);
+  assert.equal(audioQcRecordingsQuerySchema.parse({ scoredOnly: 'true' }).scoredOnly, true);
+  assert.equal(audioQcRecordingsQuerySchema.parse({ scoredOnly: 'false' }).scoredOnly, false);
+  assert.equal(audioQcRecordingsQuerySchema.safeParse({ scoredOnly: '1' }).success, false);
+});
+
 test('Fleet policy command uses one atomic statement with disabled VAD settings', async () => {
   const calls = [];
   const { upsertAudioQcPolicies } = installDbMock(async (sql, params) => {

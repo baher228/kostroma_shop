@@ -486,6 +486,53 @@ async function contextRecording(label, startedAt, endedAt, options = {}) {
   return session;
 }
 
+test('Scored recording history filters before pagination and keeps zero and fragment scores', async () => {
+  const dbPath = require.resolve('../dist/db/personalDb');
+  const repoPath = require.resolve('../dist/repositories/audioQcRepository');
+  const previousDb = require.cache[dbPath];
+  const previousRepo = require.cache[repoPath];
+  let list;
+  try {
+    require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { personalDb: db } };
+    delete require.cache[repoPath];
+    list = require(repoPath).listAudioQcRecordings;
+  } finally {
+    if (previousDb) require.cache[dbPath] = previousDb; else delete require.cache[dbPath];
+    if (previousRepo) require.cache[repoPath] = previousRepo; else delete require.cache[repoPath];
+  }
+  const scored = [
+    { label: 'history-zero', time: '10:00', score: 0, metadata: {} },
+    { label: 'history-fragment', time: '11:00', score: 42, metadata: { scoreScope: 'fragment' } },
+  ];
+  for (const { label, time, score, metadata } of scored) {
+    const session = await contextRecording(label, `2027-03-01T${time}:00Z`, `2027-03-01T${time}:30Z`);
+    const transcript = `transcript-${label}`;
+    const job = `job-${label}`;
+    await db.query(`INSERT INTO qc_processing_jobs(id,session_id,stage,status,transcript_id,idempotency_key)
+      VALUES($1,$2,'analysis','completed',$3,$1)`, [job, session.id, transcript]);
+    await db.query(`INSERT INTO qc_analysis_results
+      (id,session_id,transcript_id,job_id,provider,prompt_version,scorecard_version,schema_version,version,overall_score,quality_class,
+       customer_sentiment,customer_satisfaction,has_conflict,has_complaint,has_objection,violations_count,critical_violations_count,
+       structured_result,technical_metadata)
+      VALUES($1,$2,$3,$4,'test','1','1','1',1,$5,'bad','unknown','unknown',false,false,false,0,0,'{"schemaVersion":"1"}',$6)`,
+    [`analysis-${label}`, session.id, transcript, job, score, metadata]);
+    await db.query("UPDATE qc_sessions SET status='completed', analysis_disposition='scored' WHERE id=$1", [session.id]);
+  }
+  const pending = await contextRecording('history-queued', '2027-03-01T12:00:00Z', '2027-03-01T12:00:30Z');
+  await db.query("UPDATE qc_sessions SET status='analysis_queued' WHERE id=$1", [pending.id]);
+  const filters = { shopId: 'shop_main', from: '2027-03-01T00:00:00Z', to: '2027-03-02T00:00:00Z', limit: 1 };
+  const all = await list({ ...filters, offset: 0 });
+  assert.equal(all.total, 3);
+  assert.equal(all.recordings[0].localRecordingId, pending.externalSessionId);
+  const first = await list({ ...filters, scoredOnly: true, offset: 0 });
+  const second = await list({ ...filters, scoredOnly: true, offset: 1 });
+  const empty = await list({ ...filters, scoredOnly: true, offset: 2 });
+  assert.deepEqual([first.total, second.total, empty.total], [2, 2, 2]);
+  assert.equal(first.recordings[0].qc.latestAnalysis.scoreScope, 'fragment');
+  assert.equal(second.recordings[0].qc.latestAnalysis.overallScore, 0);
+  assert.deepEqual(empty.recordings, []);
+});
+
 test('QC context uses two immediate recordings from the same tablet, uploader and seller', async () => {
   const repository = new QualityControlRepository(db);
   await contextRecording('before','2027-01-01T10:00:00Z','2027-01-01T10:01:00Z');

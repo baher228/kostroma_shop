@@ -12,11 +12,15 @@ type Props = {
   loading: boolean;
   page: number;
   pageSize: number;
+  scoredOnly: boolean;
+  onScoredOnlyChange: (scoredOnly: boolean) => void;
   onPageChange: (page: number) => void;
   onOpen: (recording: AudioQcRecording) => void;
 };
 
-export const AudioQcHistory = ({ shopName, shops, showShop, recordings, total, loading, page, pageSize, onPageChange, onOpen }: Props) => {
+export const AudioQcHistory = ({
+  shopName, shops, showShop, recordings, total, loading, page, pageSize, scoredOnly, onScoredOnlyChange, onPageChange, onOpen,
+}: Props) => {
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const openFromKeyboard = (event: KeyboardEvent<HTMLTableRowElement>, recording: AudioQcRecording) => {
     if (event.key === 'Enter' || event.key === ' ') {
@@ -28,7 +32,13 @@ export const AudioQcHistory = ({ shopName, shops, showShop, recordings, total, l
   return (
     <details className="audio-qc-history" open>
       <summary>История записей · {shopName || 'магазин'} · {total}</summary>
-      {loading ? <p>Загружаем записи...</p> : recordings.length === 0 ? <p>За выбранный период записей нет.</p> : (
+      <label className="qc-scored-filter">
+        <input type="checkbox" checked={scoredOnly} onChange={(event) => onScoredOnlyChange(event.target.checked)} />
+        Только с оценкой
+      </label>
+      {loading ? <p>Загружаем записи...</p> : recordings.length === 0 ? (
+        <p>{scoredOnly ? 'За выбранный период нет записей с оценкой.' : 'За выбранный период записей нет.'}</p>
+      ) : (
         <Table>
           <thead>
             <tr>{showShop && <th>Магазин</th>}<th>Начало</th><th>Длительность</th><th>Режим</th><th>Обработка</th><th>Оценка</th><th>Результат</th><th /></tr>

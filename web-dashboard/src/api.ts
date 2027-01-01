@@ -573,6 +573,7 @@ export const api = {
       shopId?: string;
       from?: string;
       to?: string;
+      scoredOnly?: boolean;
       limit?: number;
       offset?: number;
     } = {}): Promise<AudioQcRecordingsPage> =>
@@ -581,6 +582,7 @@ export const api = {
           shopId: filters.shopId,
           from: filters.from,
           to: filters.to,
+          scoredOnly: filters.scoredOnly ? 'true' : undefined,
           limit: String(filters.limit ?? 25),
           offset: String(filters.offset ?? 0),
         })}`,

@@ -351,6 +351,22 @@ label {
   list-style-position: outside;
 }
 
+.qc-scored-filter {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 8px;
+  min-height: 36px;
+  cursor: pointer;
+}
+
+.qc-scored-filter input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+}
+
 .qc-state-chip,
 .qc-quality-badge,
 .qc-criterion-status,
